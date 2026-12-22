@@ -7,7 +7,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use crate::AppState;
 
 const LABEL: &str = "launcher";
-const WIDTH: f64 = 640.0;
+const WIDTH: f64 = 320.0;
 const HEIGHT: f64 = 430.0;
 
 pub fn create(app: &App) -> tauri::Result<()> {

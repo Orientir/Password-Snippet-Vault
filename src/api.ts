@@ -52,6 +52,12 @@ export interface Config {
   hotkey: string;
   hotkey_error: string | null;
   idle_lock_secs: number;
+  check_updates: boolean;
+  version: string;
+}
+
+export interface Update {
+  version: string;
 }
 
 export interface Status {
@@ -80,13 +86,17 @@ export const api = {
   getConfig: () => invoke<Config>("get_config"),
   setHotkey: (hotkey: string) => invoke<void>("set_hotkey", { hotkey }),
   setIdleLock: (secs: number) => invoke<void>("set_idle_lock", { secs }),
+  setCheckUpdates: (enabled: boolean) => invoke<void>("set_check_updates", { enabled }),
+  getUpdate: () => invoke<Update | null>("get_update"),
+  checkUpdate: () => invoke<Update | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
   touch: () => invoke<void>("touch"),
   hideLauncher: (returnFocus: boolean) => invoke<void>("hide_launcher", { returnFocus }),
   openMain: () => invoke<void>("open_main"),
 };
 
 /** Подписка на событие приложения. Возвращает отписку, готовую для useEffect. */
-export function onAppEvent(name: "vault-changed" | "launcher-shown", handler: () => void): () => void {
+export function onAppEvent(name: "vault-changed" | "launcher-shown" | "update-found", handler: () => void): () => void {
   const off = getCurrentWebviewWindow().listen(name, handler);
   return () => void off.then((f) => f());
 }

@@ -152,8 +152,10 @@ export function Launcher() {
             <li key={e.id} id={`r-${e.id}`} role="option" aria-selected={i === index}
               onClick={() => activate(e)} onMouseMove={(ev) => onPointer(ev, i)}>
               <Icon />
-              <b>{e.title}</b>
-              <small>{subtitle(e)}</small>
+              <span className="row-text">
+                <b>{e.title}</b>
+                <small>{subtitle(e)}</small>
+              </span>
               {e.favorite && <Star className="fav" aria-label="Избранное" />}
             </li>
           );

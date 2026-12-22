@@ -15,6 +15,13 @@
       "devCsp": "default-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGQzQwNTQwRTQwNjAzNEYKUldSUEF3YmtRQVhFZjJ5dzR0VjJPRTB6MnBYbmE1WEJKa3cxZGs1bDgxallqRmJkNGhjd01Pei8K",
+      "endpoints": ["https://github.com/Orientir/Password-Snippet-Vault/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis", "deb", "dmg"],

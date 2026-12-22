@@ -1,0 +1,61 @@
+# Выпуск новой версии: вкладка Actions, «Выпустить версию», Run workflow.
+# Номер берётся из package.json. Нужен секрет TAURI_SIGNING_PRIVATE_KEY.
+name: Выпустить версию
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Проверить, что всё готово к выпуску
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          grep -q "^version = \"$version\"" Cargo.toml || { echo "::error::Версии в package.json и Cargo.toml различаются"; exit 1; }
+          [ "$HAS_KEY" = true ] || { echo "::error::Добавьте секрет TAURI_SIGNING_PRIVATE_KEY в настройках репозитория"; exit 1; }
+          if gh release view "v$version" >/dev/null 2>&1; then echo "::error::Версия $version уже выпущена, увеличьте номер"; exit 1; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: cargo test --workspace --locked
+
+      - name: Собрать и подписать установщик
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: npx tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
+      - name: Опубликовать
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          setup="snippet-vault-$VERSION-windows-setup.exe"
+          mkdir out
+          cp target/release/bundle/nsis/*-setup.exe "out/$setup"
+          jq -n --arg version "$VERSION" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$setup" \
+            --arg signature "$(cat target/release/bundle/nsis/*-setup.exe.sig)" \
+            '{version: $version, platforms: {"windows-x86_64": {url: $url, signature: $signature}}}' > out/latest.json
+          gh release create "v$VERSION" "out/$setup" out/latest.json \
+            --target "$GITHUB_SHA" --title "Snippet Vault $VERSION" --generate-notes --latest

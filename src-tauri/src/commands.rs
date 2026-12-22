@@ -14,6 +14,7 @@ use vault_core::{Entry, EntryDraft, EntryView, FieldRef, KdfParams, Settings, Va
 use zeroize::Zeroizing;
 
 use crate::config::Config;
+use crate::updates::{self, Available};
 use crate::{launcher, notify_others, show_main, AppState};
 
 type CmdResult<T> = Result<T, String>;
@@ -165,11 +166,16 @@ pub struct AppConfig {
     config: Config,
     /// Почему сочетание сейчас не работает, например его заняла другая программа.
     hotkey_error: Option<String>,
+    version: &'static str,
 }
 
 #[tauri::command(async)]
 pub fn get_config(state: State<AppState>) -> AppConfig {
-    AppConfig { config: state.config().clone(), hotkey_error: state.hotkey_error().clone() }
+    AppConfig {
+        config: state.config().clone(),
+        hotkey_error: state.hotkey_error().clone(),
+        version: env!("CARGO_PKG_VERSION"),
+    }
 }
 
 #[tauri::command(async)]
@@ -184,6 +190,27 @@ pub fn set_idle_lock(state: State<AppState>, secs: u64) -> CmdResult<()> {
         return Err("время до блокировки должно быть от 1 минуты до суток".into());
     }
     state.update_config(|c| c.idle_lock_secs = secs)
+}
+
+#[tauri::command(async)]
+pub fn set_check_updates(state: State<AppState>, enabled: bool) -> CmdResult<()> {
+    state.update_config(|c| c.check_updates = enabled)
+}
+
+/// Уже найденное обновление, без обращения к сети.
+#[tauri::command(async)]
+pub fn get_update(app: AppHandle) -> Option<Available> {
+    updates::known(&app)
+}
+
+#[tauri::command]
+pub async fn check_update(app: AppHandle) -> CmdResult<Option<Available>> {
+    updates::check(&app).await
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> CmdResult<()> {
+    updates::install(&app).await
 }
 
 /// Сообщает, что пользователь работает с окном, и откладывает автоблокировку.

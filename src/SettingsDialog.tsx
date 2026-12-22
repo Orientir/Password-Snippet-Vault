@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, errorText, type Config } from "./api";
 import { MIN_PASSWORD } from "./Gate";
 import { HotkeySetting } from "./HotkeySetting";
+import { UpdateSetting } from "./UpdateSetting";
 import { Dialog, SecretInput } from "./ui";
 
 const DELAYS = [10, 20, 30, 60, 120];
@@ -80,19 +81,22 @@ export function SettingsDialog({ vaultPath, onClose }: { vaultPath: string; onCl
             </select>
           </label>
           <HotkeySetting value={config.hotkey} problem={config.hotkey_error} />
-          <p className="hint">Крестик убирает окно в трей. Выйти можно из меню значка в трее.</p>
+          <UpdateSetting config={config} />
+          <p className="hint tray-hint">Крестик убирает окно в трей. Выйти можно из меню значка в трее.</p>
         </>
       )}
-      <form onSubmit={changePassword}>
-        <h3>Сменить мастер-пароль</h3>
-        <label>Текущий<SecretInput value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
-        <label>Новый<SecretInput value={next} onChange={(e) => setNext(e.target.value)} /></label>
-        <label>Новый ещё раз<SecretInput value={repeat} onChange={(e) => setRepeat(e.target.value)} /></label>
-        <div className="buttons">
-          <p className={done ? "ok" : "error"} role="alert">{done ? "Мастер-пароль изменён" : error}</p>
-          <button className="primary" disabled={busy || !current || !next}>{busy ? "Подождите…" : "Сменить пароль"}</button>
-        </div>
-      </form>
+      <details>
+        <summary>Сменить мастер-пароль</summary>
+        <form onSubmit={changePassword}>
+          <label>Текущий<SecretInput value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
+          <label>Новый<SecretInput value={next} onChange={(e) => setNext(e.target.value)} /></label>
+          <label>Новый ещё раз<SecretInput value={repeat} onChange={(e) => setRepeat(e.target.value)} /></label>
+          <div className="buttons">
+            <p className={done ? "ok" : "error"} role="alert">{done ? "Мастер-пароль изменён" : error}</p>
+            <button className="primary" disabled={busy || !current || !next}>{busy ? "Подождите…" : "Сменить пароль"}</button>
+          </div>
+        </form>
+      </details>
       <p className="path">Файл хранилища: {vaultPath}</p>
     </Dialog>
   );

@@ -10,11 +10,12 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     pub hotkey: String,
     pub idle_lock_secs: u64,
+    pub check_updates: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { hotkey: "Ctrl+Shift+Space".into(), idle_lock_secs: 15 * 60 }
+        Self { hotkey: "Ctrl+Shift+Space".into(), idle_lock_secs: 15 * 60, check_updates: true }
     }
 }
 

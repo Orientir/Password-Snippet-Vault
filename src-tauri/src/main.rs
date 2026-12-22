@@ -5,6 +5,7 @@ mod commands;
 mod config;
 mod launcher;
 mod tray;
+mod updates;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -12,6 +13,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_updater::Update;
 use vault_core::Vault;
 
 use clipboard::SecretClipboard;
@@ -27,6 +29,7 @@ pub struct AppState {
     clipboard: SecretClipboard,
     config: Mutex<Config>,
     hotkey_error: Mutex<Option<String>>,
+    update: Mutex<Option<Update>>,
     /// Системное время, а не `Instant`: часы сна тоже должны считаться бездействием.
     last_used: Mutex<SystemTime>,
     #[cfg(windows)]
@@ -47,6 +50,7 @@ impl AppState {
             vault: Mutex::default(),
             clipboard: SecretClipboard::default(),
             hotkey_error: Mutex::default(),
+            update: Mutex::default(),
             last_used: Mutex::new(SystemTime::now()),
             #[cfg(windows)]
             previous_window: Default::default(),
@@ -63,6 +67,16 @@ impl AppState {
 
     fn hotkey_error(&self) -> MutexGuard<'_, Option<String>> {
         guard(&self.hotkey_error)
+    }
+
+    fn update(&self) -> MutexGuard<'_, Option<Update>> {
+        guard(&self.update)
+    }
+
+    /// Перед выходом: забыть ключ и убрать свой секрет из буфера.
+    fn wipe(&self) {
+        self.vault().take();
+        self.clipboard.clear_now();
     }
 
     fn update_config(&self, change: impl FnOnce(&mut Config)) -> Result<(), String> {
@@ -136,6 +150,7 @@ fn main() {
         // Две копии приложения перезаписывали бы файл друг друга.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             app.manage(AppState::new(app)?);
@@ -144,6 +159,7 @@ fn main() {
             tray::create(app)?;
             launcher::init_hotkey(app.handle());
             watch_idle(app.handle().clone());
+            updates::watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -165,6 +181,10 @@ fn main() {
             commands::get_config,
             commands::set_hotkey,
             commands::set_idle_lock,
+            commands::set_check_updates,
+            commands::get_update,
+            commands::check_update,
+            commands::install_update,
             commands::touch,
             commands::hide_launcher,
             commands::open_main,
@@ -173,9 +193,7 @@ fn main() {
         .expect("не удалось запустить приложение")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                let state = app.state::<AppState>();
-                state.vault().take();
-                state.clipboard.clear_now();
+                app.state::<AppState>().wipe();
             }
         });
 }

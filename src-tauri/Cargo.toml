@@ -16,6 +16,7 @@ tauri = { version = "2", features = ["image-png", "tray-icon"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy"] }
 uuid = { version = "1", features = ["serde"] }
 vault-core = { path = "../crates/vault-core" }
 zeroize = "1"

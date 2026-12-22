@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { api, onAppEvent, type Status } from "./api";
 import { Gate } from "./Gate";
 import { Launcher } from "./Launcher";
+import { UpdateBanner } from "./UpdateBanner";
 import { VaultScreen } from "./VaultScreen";
 import "./styles.css";
 
@@ -14,10 +15,15 @@ function App() {
   useEffect(() => onAppEvent("vault-changed", refresh), [refresh]);
 
   if (!status) return null;
-  return status.unlocked ? (
-    <VaultScreen vaultPath={status.path} onLocked={refresh} />
-  ) : (
-    <Gate key={String(status.exists)} isNew={!status.exists} path={status.path} onUnlocked={refresh} />
+  return (
+    <div className="app">
+      <UpdateBanner />
+      {status.unlocked ? (
+        <VaultScreen vaultPath={status.path} onLocked={refresh} />
+      ) : (
+        <Gate key={String(status.exists)} isNew={!status.exists} path={status.path} onUnlocked={refresh} />
+      )}
+    </div>
   );
 }
 
