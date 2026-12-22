@@ -23,14 +23,15 @@ function toDraft(kind: Kind, v: Values, custom: CustomField[]): EntryDraft {
 interface Props {
   id: string | null;
   initialKind: Kind;
+  initialTitle?: string;
   knownTags: string[];
   onClose: () => void;
   onSaved: (id: string) => Promise<void>;
 }
 
-export function EntryForm({ id, initialKind, knownTags, onClose, onSaved }: Props) {
+export function EntryForm({ id, initialKind, initialTitle = "", knownTags, onClose, onSaved }: Props) {
   const [kind, setKind] = useState(initialKind);
-  const [values, setValues] = useState<Values | null>(id ? null : EMPTY);
+  const [values, setValues] = useState<Values | null>(id ? null : { ...EMPTY, title: initialTitle });
   const [custom, setCustom] = useState<CustomField[]>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -103,7 +104,7 @@ export function EntryForm({ id, initialKind, knownTags, onClose, onSaved }: Prop
               ))}
             </fieldset>
           )}
-          {input("title", "Название", { autoFocus: true })}
+          {input("title", "Название", { autoFocus: true, "data-autofocus": true })}
           {kind === "password" && <>{input("login", "Логин или email")}{secret("password", "Пароль")}{input("url", "Адрес сайта")}</>}
           {kind === "token" && <>
             {secret("token", "Значение токена")}

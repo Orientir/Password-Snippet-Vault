@@ -1,9 +1,11 @@
-import { LockKeyhole, Search, Star } from "lucide-react";
+import { LockKeyhole, Plus, Search, Star } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { api, errorText, onAppEvent, type EntryView, type FieldView, type Status } from "./api";
-import { fieldLabel, primaryField, secondaryFields, subtitle } from "./entries";
+import { collectTags, fieldLabel, primaryField, secondaryFields, subtitle } from "./entries";
+import { EntryForm } from "./EntryForm";
 import { KIND_ICON } from "./EntryList";
 import { search } from "./fuzzy";
+import { IconButton } from "./ui";
 
 /** Больше на экран быстрого доступа не нужно: дальше уточняют запрос. */
 const MAX_RESULTS = 50;
@@ -16,6 +18,8 @@ export function Launcher() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
+  const addingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   /** Где был указатель: окно открывается прямо под ним, и это ещё не выбор мышью. */
   const pointer = useRef<string | null>(null);
@@ -26,6 +30,7 @@ export function Launcher() {
       const next = await api.status();
       setEntries(next.unlocked ? await api.list() : []);
       setStatus(next);
+      if (!next.unlocked) setAdding(false);
     } catch (e) {
       setError(errorText(e));
     }
@@ -33,7 +38,14 @@ export function Launcher() {
 
   useEffect(() => void refresh(), [refresh]);
   useEffect(() => onAppEvent("vault-changed", () => void refresh()), [refresh]);
+  useEffect(() => {
+    addingRef.current = adding;
+    void api.pinLauncher(adding);
+    if (!adding) inputRef.current?.focus();
+  }, [adding]);
   useEffect(() => onAppEvent("launcher-shown", () => {
+    // Начатую запись не теряем, даже если окно успели спрятать.
+    if (addingRef.current) return;
     setQuery("");
     setIndex(0);
     setPassword("");
@@ -74,6 +86,10 @@ export function Launcher() {
       return void api.hideLauncher(true);
     }
     if (!status?.unlocked) return;
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyN") {
+      e.preventDefault();
+      return setAdding(true);
+    }
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (step) {
       e.preventDefault();
@@ -93,6 +109,16 @@ export function Launcher() {
     const at = `${e.screenX},${e.screenY}`;
     if (pointer.current && pointer.current !== at) setIndex(i);
     pointer.current = at;
+  }
+
+  /** Показывает новую запись выбранной: Enter сразу скопирует её. */
+  async function onSaved(id: string) {
+    const next = await api.list();
+    const title = next.find((e) => e.id === id)?.title ?? "";
+    setEntries(next);
+    setQuery(title);
+    setIndex(Math.max(0, search(next, title).slice(0, MAX_RESULTS).findIndex((e) => e.id === id)));
+    setAdding(false);
   }
 
   async function unlock(e: FormEvent) {
@@ -134,44 +160,56 @@ export function Launcher() {
   const [second, third] = current ? secondaryFields(current) : [];
   const main = current && primaryField(current);
   return (
-    <main className="launcher" onKeyDown={onKeyDown}>
-      <div className="launcher-search">
-        <Search />
-        <input ref={inputRef} autoFocus placeholder="Поиск" aria-label="Поиск" autoComplete="off" spellCheck={false}
-          role="combobox" aria-expanded="true" aria-controls="results" aria-activedescendant={current && `r-${current.id}`}
-          value={query} onChange={(e) => {
-            setQuery(e.target.value);
-            setIndex(0);
-            setError("");
-          }} />
-      </div>
-      <ul ref={listRef} id="results" role="listbox" aria-label="Записи">
-        {results.map((e, i) => {
-          const Icon = KIND_ICON[e.kind];
-          return (
-            <li key={e.id} id={`r-${e.id}`} role="option" aria-selected={i === index}
-              onClick={() => activate(e)} onMouseMove={(ev) => onPointer(ev, i)}>
-              <Icon />
-              <span className="row-text">
-                <b>{e.title}</b>
-                <small>{subtitle(e)}</small>
-              </span>
-              {e.favorite && <Star className="fav" aria-label="Избранное" />}
-            </li>
-          );
-        })}
-      </ul>
-      {!results.length && <p className="empty">{query ? `По запросу «${query}» ничего нет` : "Записей пока нет"}</p>}
-      <footer>
-        {error ? <span className="error" role="alert">{error}</span> : current && (
-          <>
-            {current.kind === "link" ? <Hint keys="Enter" text="открыть" /> : main && <Hint keys="Enter" text={fieldLabel(main)} />}
-            {second && <Hint keys="Ctrl+C" text={fieldLabel(second)} />}
-            {third && <Hint keys="Ctrl+Shift+C" text={fieldLabel(third)} />}
+    <>
+      <main className="launcher" onKeyDown={onKeyDown}>
+        <div className="launcher-search">
+          <Search />
+          <input ref={inputRef} autoFocus placeholder="Поиск" aria-label="Поиск" autoComplete="off" spellCheck={false}
+            role="combobox" aria-expanded="true" aria-controls="results" aria-activedescendant={current && `r-${current.id}`}
+            value={query} onChange={(e) => {
+              setQuery(e.target.value);
+              setIndex(0);
+              setError("");
+            }} />
+          <IconButton label="Новая запись (Ctrl+N)" onClick={() => setAdding(true)}><Plus /></IconButton>
+        </div>
+        <ul ref={listRef} id="results" role="listbox" aria-label="Записи">
+          {results.map((e, i) => {
+            const Icon = KIND_ICON[e.kind];
+            return (
+              <li key={e.id} id={`r-${e.id}`} role="option" aria-selected={i === index}
+                onClick={() => activate(e)} onMouseMove={(ev) => onPointer(ev, i)}>
+                <Icon />
+                <span className="row-text">
+                  <b>{e.title}</b>
+                  <small>{subtitle(e)}</small>
+                </span>
+                {e.favorite && <Star className="fav" aria-label="Избранное" />}
+              </li>
+            );
+          })}
+        </ul>
+        {!results.length && (
+          <div className="empty">
+            <p>{query ? `По запросу «${query}» ничего нет` : "Записей пока нет"}</p>
+            <button type="button" className="primary" onClick={() => setAdding(true)}>Новая запись</button>
+          </div>
+        )}
+        <footer>
+          {error ? <span className="error" role="alert">{error}</span> : current && (
+            <>
+              {current.kind === "link" ? <Hint keys="Enter" text="открыть" /> : main && <Hint keys="Enter" text={fieldLabel(main)} />}
+              {second && <Hint keys="Ctrl+C" text={fieldLabel(second)} />}
+              {third && <Hint keys="Ctrl+Shift+C" text={fieldLabel(third)} />}
           </>
         )}
       </footer>
     </main>
+    {adding && (
+      <EntryForm id={null} initialKind="password" initialTitle={query} knownTags={collectTags(entries).map((t) => t.tag)}
+        onClose={() => setAdding(false)} onSaved={onSaved} />
+    )}
+    </>
   );
 }
 

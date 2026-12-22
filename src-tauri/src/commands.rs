@@ -4,6 +4,7 @@
 //! `(async)` уводит команду из главного потока: Argon2 и запись на диск иначе
 //! подвешивали бы окно.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -217,6 +218,11 @@ pub async fn install_update(app: AppHandle) -> CmdResult<()> {
 #[tauri::command(async)]
 pub fn touch(state: State<AppState>) {
     state.touch();
+}
+
+#[tauri::command(async)]
+pub fn pin_launcher(state: State<AppState>, pinned: bool) {
+    state.launcher_pinned.store(pinned, Ordering::Relaxed);
 }
 
 #[tauri::command(async)]

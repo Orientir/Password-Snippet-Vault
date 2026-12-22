@@ -44,6 +44,8 @@ export function Dialog({ title, onClose, canDismiss = true, children }: DialogPr
   useEffect(() => {
     const dialog = ref.current!;
     if (!dialog.open) dialog.showModal();
+    // showModal ставит фокус на первую кнопку, то есть на крестик.
+    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
   }, []);
   return (
     <dialog ref={ref} aria-label={title}

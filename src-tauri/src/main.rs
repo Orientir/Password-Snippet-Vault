@@ -8,6 +8,7 @@ mod tray;
 mod updates;
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -30,6 +31,7 @@ pub struct AppState {
     config: Mutex<Config>,
     hotkey_error: Mutex<Option<String>>,
     update: Mutex<Option<Update>>,
+    launcher_pinned: AtomicBool,
     /// Системное время, а не `Instant`: часы сна тоже должны считаться бездействием.
     last_used: Mutex<SystemTime>,
     #[cfg(windows)]
@@ -51,6 +53,7 @@ impl AppState {
             clipboard: SecretClipboard::default(),
             hotkey_error: Mutex::default(),
             update: Mutex::default(),
+            launcher_pinned: AtomicBool::new(false),
             last_used: Mutex::new(SystemTime::now()),
             #[cfg(windows)]
             previous_window: Default::default(),
@@ -186,6 +189,7 @@ fn main() {
             commands::check_update,
             commands::install_update,
             commands::touch,
+            commands::pin_launcher,
             commands::hide_launcher,
             commands::open_main,
         ])

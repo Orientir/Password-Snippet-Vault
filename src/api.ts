@@ -91,6 +91,8 @@ export const api = {
   checkUpdate: () => invoke<Update | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
   touch: () => invoke<void>("touch"),
+  /** Закреплённое мини-окно остаётся на экране, когда переходят в другую программу. */
+  pinLauncher: (pinned: boolean) => invoke<void>("pin_launcher", { pinned }),
   hideLauncher: (returnFocus: boolean) => invoke<void>("hide_launcher", { returnFocus }),
   openMain: () => invoke<void>("open_main"),
 };

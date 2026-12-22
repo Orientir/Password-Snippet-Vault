@@ -1,6 +1,6 @@
 import { Files, KeyRound, Link, Lock, Plus, Search, Settings as Gear, SquareAsterisk, Star, Tag } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, errorText, type EntryView, type FieldRef, type Kind } from "./api";
+import { api, errorText, onAppEvent, type EntryView, type FieldRef, type Kind } from "./api";
 import { collectTags, fieldKey, matches, primaryField, sameTag, type Filter } from "./entries";
 import { search } from "./fuzzy";
 import { EntryDetail } from "./EntryDetail";
@@ -40,6 +40,7 @@ export function VaultScreen({ vaultPath, onLocked }: Props) {
 
   const reload = useCallback(() => attempt(async () => setEntries(await api.list())), [attempt]);
   useEffect(() => void reload(), [reload]);
+  useEffect(() => onAppEvent("vault-changed", () => void reload()), [reload]);
 
   const visible = useMemo(
     () => search((entries ?? []).filter((e) => matches(e, filter)), query),

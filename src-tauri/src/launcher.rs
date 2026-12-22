@@ -1,6 +1,8 @@
 //! Мини-окно быстрого доступа. Создаётся скрытым при запуске, поэтому по хоткею
 //! его остаётся только показать.
 
+use std::sync::atomic::Ordering;
+
 use tauri::{App, AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
@@ -29,7 +31,9 @@ pub fn create(app: &App) -> tauri::Result<()> {
             if handle.get_webview_window(LABEL).is_some_and(|w| w.is_focused().unwrap_or(false)) {
                 return;
             }
-            hide(&handle, false);
+            if !pinned(&handle) {
+                hide(&handle, false);
+            }
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -43,13 +47,23 @@ pub fn create(app: &App) -> tauri::Result<()> {
 pub fn toggle(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else { return };
     if window.is_visible().unwrap_or(false) {
-        return hide(app, true);
+        if pinned(app) && !window.is_focused().unwrap_or(false) {
+            let _ = window.set_focus();
+        } else {
+            hide(app, true);
+        }
+        return;
     }
     focus::remember(app);
     place(app, &window);
     let _ = window.show();
     let _ = window.set_focus();
     let _ = window.emit_to(LABEL, "launcher-shown", ());
+}
+
+/// Пока заполняют форму, окно не прячется при уходе в другую программу: туда идут за данными.
+fn pinned(app: &AppHandle) -> bool {
+    app.state::<AppState>().launcher_pinned.load(Ordering::Relaxed)
 }
 
 /// `return_focus` возвращает фокус программе, из которой вызвали окно.
