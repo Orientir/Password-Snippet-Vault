@@ -1,0 +1,78 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export type Kind = "password" | "token" | "link";
+
+export type FieldRef =
+  | "url" | "login" | "password" | "service" | "token" | "expires_at" | "note" | "description"
+  | { custom: number };
+
+export interface FieldView {
+  field: FieldRef;
+  label: string | null;
+  secret: boolean;
+  /** У секретных полей всегда null: значение приходит только из revealField. */
+  value: string | null;
+}
+
+export interface EntryView {
+  id: string;
+  kind: Kind;
+  title: string;
+  favorite: boolean;
+  tags: string[];
+  created_at: number;
+  updated_at: number;
+  fields: FieldView[];
+}
+
+export interface CustomField {
+  label: string;
+  value: string;
+  hidden: boolean;
+}
+
+export type EntryData =
+  | { kind: "password"; url: string; login: string; password: string; note: string }
+  | { kind: "token"; service: string; token: string; expires_at: string; note: string }
+  | { kind: "link"; url: string; description: string };
+
+export type EntryDraft = EntryData & {
+  title: string;
+  tags: string[];
+  custom: CustomField[];
+  favorite: boolean;
+};
+
+export interface Settings {
+  clipboard_clear_secs: number;
+}
+
+export interface Status {
+  exists: boolean;
+  unlocked: boolean;
+  path: string;
+}
+
+export const api = {
+  status: () => invoke<Status>("status"),
+  createVault: (password: string) => invoke<void>("create_vault", { password }),
+  unlock: (password: string) => invoke<void>("unlock", { password }),
+  lock: () => invoke<void>("lock"),
+  list: () => invoke<EntryView[]>("list_entries"),
+  get: (id: string) => invoke<EntryDraft & { id: string }>("get_entry", { id }),
+  save: (id: string | null, draft: EntryDraft) => invoke<string>("save_entry", { id, draft }),
+  remove: (id: string) => invoke<void>("delete_entry", { id }),
+  setFavorite: (id: string, favorite: boolean) => invoke<void>("set_favorite", { id, favorite }),
+  reveal: (id: string, field: FieldRef) => invoke<string>("reveal_field", { id, field }),
+  /** Через сколько секунд буфер очистится; null, если поле не секретное. */
+  copy: (id: string, field: FieldRef) => invoke<number | null>("copy_field", { id, field }),
+  openUrl: (id: string) => invoke<void>("open_url", { id }),
+  getSettings: () => invoke<Settings>("get_settings"),
+  setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
+  changePassword: (current: string, next: string) => invoke<void>("change_password", { current, new: next }),
+};
+
+export function errorText(e: unknown): string {
+  const s = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
