@@ -7,7 +7,7 @@
 **Локальный менеджер паролей, токенов и ссылок.**<br>
 Всё хранится на вашем компьютере в одном зашифрованном файле. Без облака и аккаунтов.
 
-![Версия 0.3.0](https://img.shields.io/badge/версия-0.3.0-0b6e5f)
+![Версия 0.3.1](https://img.shields.io/badge/версия-0.3.1-0b6e5f)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2-0b6e5f)
 ![Rust](https://img.shields.io/badge/ядро-Rust-0b6e5f)
 ![React](https://img.shields.io/badge/интерфейс-React-0b6e5f)
