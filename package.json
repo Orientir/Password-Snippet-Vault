@@ -1,12 +1,13 @@
 {
   "name": "snippet-vault",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --test --experimental-strip-types src/*.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

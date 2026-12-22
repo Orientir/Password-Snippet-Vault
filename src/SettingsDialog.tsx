@@ -1,12 +1,15 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, errorText } from "./api";
+import { api, errorText, type Config } from "./api";
 import { MIN_PASSWORD } from "./Gate";
+import { HotkeySetting } from "./HotkeySetting";
 import { Dialog, SecretInput } from "./ui";
 
 const DELAYS = [10, 20, 30, 60, 120];
+const IDLE_MINUTES = [1, 5, 15, 30, 60];
 
 export function SettingsDialog({ vaultPath, onClose }: { vaultPath: string; onClose: () => void }) {
   const [secs, setSecs] = useState<number | null>(null);
+  const [config, setConfig] = useState<Config | null>(null);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -16,7 +19,17 @@ export function SettingsDialog({ vaultPath, onClose }: { vaultPath: string; onCl
 
   useEffect(() => {
     api.getSettings().then((s) => setSecs(s.clipboard_clear_secs), (e) => setError(errorText(e)));
+    void api.getConfig().then(setConfig);
   }, []);
+
+  async function changeIdle(secs: number) {
+    try {
+      await api.setIdleLock(secs);
+      setConfig((c) => c && { ...c, idle_lock_secs: secs });
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
 
   async function changeDelay(value: number) {
     try {
@@ -55,6 +68,21 @@ export function SettingsDialog({ vaultPath, onClose }: { vaultPath: string; onCl
           {DELAYS.map((d) => <option key={d} value={d}>{d} с</option>)}
         </select>
       </label>
+      {config && (
+        <>
+          <label className="inline setting-row">
+            Блокировать, если приложением не пользуются
+            <select value={config.idle_lock_secs} onChange={(e) => void changeIdle(Number(e.target.value))}>
+              {!IDLE_MINUTES.includes(config.idle_lock_secs / 60) && (
+                <option value={config.idle_lock_secs}>{Math.round(config.idle_lock_secs / 60)} мин</option>
+              )}
+              {IDLE_MINUTES.map((m) => <option key={m} value={m * 60}>{m} мин</option>)}
+            </select>
+          </label>
+          <HotkeySetting value={config.hotkey} problem={config.hotkey_error} />
+          <p className="hint">Крестик убирает окно в трей. Выйти можно из меню значка в трее.</p>
+        </>
+      )}
       <form onSubmit={changePassword}>
         <h3>Сменить мастер-пароль</h3>
         <label>Текущий<SecretInput value={current} onChange={(e) => setCurrent(e.target.value)} /></label>

@@ -7,13 +7,14 @@
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, State, Url};
+use tauri::{AppHandle, State, Url, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 use vault_core::{Entry, EntryDraft, EntryView, FieldRef, KdfParams, Settings, Vault};
 use zeroize::Zeroizing;
 
-use crate::AppState;
+use crate::config::Config;
+use crate::{launcher, notify_others, show_main, AppState};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -23,6 +24,7 @@ fn text(e: impl ToString) -> String {
 
 impl AppState {
     fn with<T>(&self, f: impl FnOnce(&mut Vault) -> vault_core::Result<T>) -> CmdResult<T> {
+        self.touch();
         f(self.vault().as_mut().ok_or("хранилище заблокировано")?).map_err(text)
     }
 
@@ -51,24 +53,29 @@ pub fn status(state: State<AppState>) -> Status {
 }
 
 #[tauri::command(async)]
-pub fn create_vault(state: State<AppState>, password: String) -> CmdResult<()> {
+pub fn create_vault(window: WebviewWindow, state: State<AppState>, password: String) -> CmdResult<()> {
     let password = Zeroizing::new(password);
     let vault = Vault::create(&state.vault_path, &password, KdfParams::default()).map_err(text)?;
+    state.touch();
     *state.vault() = Some(vault);
+    notify_others(&window);
     Ok(())
 }
 
 #[tauri::command(async)]
-pub fn unlock(state: State<AppState>, password: String) -> CmdResult<()> {
+pub fn unlock(window: WebviewWindow, state: State<AppState>, password: String) -> CmdResult<()> {
     let password = Zeroizing::new(password);
     let vault = Vault::open(&state.vault_path, &password).map_err(text)?;
+    state.touch();
     *state.vault() = Some(vault);
+    notify_others(&window);
     Ok(())
 }
 
 #[tauri::command(async)]
-pub fn lock(state: State<AppState>) {
+pub fn lock(window: WebviewWindow, state: State<AppState>) {
     state.vault().take();
+    notify_others(&window);
 }
 
 #[tauri::command(async)]
@@ -83,21 +90,32 @@ pub fn get_entry(state: State<AppState>, id: Uuid) -> CmdResult<Entry> {
 }
 
 #[tauri::command(async)]
-pub fn save_entry(state: State<AppState>, id: Option<Uuid>, draft: EntryDraft) -> CmdResult<Uuid> {
-    state.with(|v| match id {
+pub fn save_entry(
+    window: WebviewWindow,
+    state: State<AppState>,
+    id: Option<Uuid>,
+    draft: EntryDraft,
+) -> CmdResult<Uuid> {
+    let id = state.with(|v| match id {
         Some(id) => v.update(id, draft).map(|_| id),
         None => v.add(draft),
-    })
+    })?;
+    notify_others(&window);
+    Ok(id)
 }
 
 #[tauri::command(async)]
-pub fn delete_entry(state: State<AppState>, id: Uuid) -> CmdResult<()> {
-    state.with(|v| v.delete(id))
+pub fn delete_entry(window: WebviewWindow, state: State<AppState>, id: Uuid) -> CmdResult<()> {
+    state.with(|v| v.delete(id))?;
+    notify_others(&window);
+    Ok(())
 }
 
 #[tauri::command(async)]
-pub fn set_favorite(state: State<AppState>, id: Uuid, favorite: bool) -> CmdResult<()> {
-    state.with(|v| v.set_favorite(id, favorite))
+pub fn set_favorite(window: WebviewWindow, state: State<AppState>, id: Uuid, favorite: bool) -> CmdResult<()> {
+    state.with(|v| v.set_favorite(id, favorite))?;
+    notify_others(&window);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -139,6 +157,50 @@ pub fn set_settings(state: State<AppState>, settings: Settings) -> CmdResult<()>
 pub fn change_password(state: State<AppState>, current: String, new: String) -> CmdResult<()> {
     let (current, new) = (Zeroizing::new(current), Zeroizing::new(new));
     state.with(|v| v.change_password(&current, &new, KdfParams::default()))
+}
+
+#[derive(Serialize)]
+pub struct AppConfig {
+    #[serde(flatten)]
+    config: Config,
+    /// Почему сочетание сейчас не работает, например его заняла другая программа.
+    hotkey_error: Option<String>,
+}
+
+#[tauri::command(async)]
+pub fn get_config(state: State<AppState>) -> AppConfig {
+    AppConfig { config: state.config().clone(), hotkey_error: state.hotkey_error().clone() }
+}
+
+#[tauri::command(async)]
+pub fn set_hotkey(app: AppHandle, state: State<AppState>, hotkey: String) -> CmdResult<()> {
+    launcher::change_hotkey(&app, &hotkey)?;
+    state.update_config(|c| c.hotkey = hotkey)
+}
+
+#[tauri::command(async)]
+pub fn set_idle_lock(state: State<AppState>, secs: u64) -> CmdResult<()> {
+    if !(60..=24 * 3600).contains(&secs) {
+        return Err("время до блокировки должно быть от 1 минуты до суток".into());
+    }
+    state.update_config(|c| c.idle_lock_secs = secs)
+}
+
+/// Сообщает, что пользователь работает с окном, и откладывает автоблокировку.
+#[tauri::command(async)]
+pub fn touch(state: State<AppState>) {
+    state.touch();
+}
+
+#[tauri::command(async)]
+pub fn hide_launcher(app: AppHandle, return_focus: bool) {
+    launcher::hide(&app, return_focus);
+}
+
+#[tauri::command(async)]
+pub fn open_main(app: AppHandle) {
+    launcher::hide(&app, false);
+    show_main(&app);
 }
 
 /// Пропускает только веб-адреса: `file:` или схема чужой программы из

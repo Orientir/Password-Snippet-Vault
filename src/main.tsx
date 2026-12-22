@@ -1,14 +1,17 @@
-import { StrictMode, useEffect, useState } from "react";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { api, type Status } from "./api";
+import { api, onAppEvent, type Status } from "./api";
 import { Gate } from "./Gate";
+import { Launcher } from "./Launcher";
 import { VaultScreen } from "./VaultScreen";
 import "./styles.css";
 
 function App() {
   const [status, setStatus] = useState<Status | null>(null);
-  const refresh = () => api.status().then(setStatus);
-  useEffect(() => void refresh(), []);
+  const refresh = useCallback(() => void api.status().then(setStatus), []);
+  useEffect(refresh, [refresh]);
+  useEffect(() => onAppEvent("vault-changed", refresh), [refresh]);
 
   if (!status) return null;
   return status.unlocked ? (
@@ -18,8 +21,16 @@ function App() {
   );
 }
 
+let lastTouch = 0;
+function reportActivity() {
+  if (Date.now() - lastTouch < 5000) return;
+  lastTouch = Date.now();
+  void api.touch();
+}
+for (const event of ["keydown", "pointerdown", "wheel"]) {
+  window.addEventListener(event, reportActivity, { passive: true });
+}
+
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
+  <StrictMode>{getCurrentWebviewWindow().label === "launcher" ? <Launcher /> : <App />}</StrictMode>,
 );

@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "Окну доступны только команды самого приложения, без файлов, сети и оболочки.",
-  "windows": ["main"],
-  "permissions": []
+  "description": "Окнам доступны только команды самого приложения и его события, без файлов, сети и оболочки.",
+  "windows": ["main", "launcher"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

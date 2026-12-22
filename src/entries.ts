@@ -23,6 +23,16 @@ const find = (e: EntryView, ...names: string[]) =>
 export const primaryField = (e: EntryView) =>
   find(e, "password", "token", "url", "login") ?? e.fields[0];
 
+/** Что копируют Ctrl+C и Ctrl+Shift+C в мини-окне. У ссылок Enter открывает адрес, поэтому адрес здесь. */
+export function secondaryFields(e: EntryView): FieldView[] {
+  const main = e.kind === "link" ? undefined : primaryField(e);
+  const known = ["login", "service", "url"].map((n) => find(e, n)).filter((f) => f !== undefined);
+  const custom = e.fields.filter((f) => typeof f.field !== "string");
+  return [...known, ...custom].filter((f) => f !== main).slice(0, 2);
+}
+
+export const plainValue = (e: EntryView, name: string) => find(e, name)?.value;
+
 export const subtitle = (e: EntryView) => find(e, "login", "service", "url")?.value ?? KIND_LABEL[e.kind];
 
 export type Filter =
@@ -42,22 +52,11 @@ export function matches(e: EntryView, filter: Filter): boolean {
 
 export const sameTag = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-/** Каждое слово запроса должно найтись в названии, логине, адресе, сервисе или тегах. */
-export function search(entries: EntryView[], query: string): EntryView[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return entries;
-  return entries.filter((e) => {
-    const text = [e.title, ...e.tags, ...["login", "url", "service"].map((n) => find(e, n)?.value ?? "")]
-      .join("\n")
-      .toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
-}
-
 const collator = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
 
-export const sortEntries = (list: EntryView[]) =>
-  [...list].sort((a, b) => Number(b.favorite) - Number(a.favorite) || collator.compare(a.title, b.title));
+/** Избранное вверху, дальше по алфавиту. */
+export const compareEntries = (a: EntryView, b: EntryView) =>
+  Number(b.favorite) - Number(a.favorite) || collator.compare(a.title, b.title);
 
 export function collectTags(entries: EntryView[]): { tag: string; count: number }[] {
   const tags = new Map<string, { tag: string; count: number }>();

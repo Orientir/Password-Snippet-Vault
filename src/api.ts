@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 export type Kind = "password" | "token" | "link";
 
@@ -47,6 +48,12 @@ export interface Settings {
   clipboard_clear_secs: number;
 }
 
+export interface Config {
+  hotkey: string;
+  hotkey_error: string | null;
+  idle_lock_secs: number;
+}
+
 export interface Status {
   exists: boolean;
   unlocked: boolean;
@@ -70,7 +77,19 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   changePassword: (current: string, next: string) => invoke<void>("change_password", { current, new: next }),
+  getConfig: () => invoke<Config>("get_config"),
+  setHotkey: (hotkey: string) => invoke<void>("set_hotkey", { hotkey }),
+  setIdleLock: (secs: number) => invoke<void>("set_idle_lock", { secs }),
+  touch: () => invoke<void>("touch"),
+  hideLauncher: (returnFocus: boolean) => invoke<void>("hide_launcher", { returnFocus }),
+  openMain: () => invoke<void>("open_main"),
 };
+
+/** Подписка на событие приложения. Возвращает отписку, готовую для useEffect. */
+export function onAppEvent(name: "vault-changed" | "launcher-shown", handler: () => void): () => void {
+  const off = getCurrentWebviewWindow().listen(name, handler);
+  return () => void off.then((f) => f());
+}
 
 export function errorText(e: unknown): string {
   const s = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);

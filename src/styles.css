@@ -133,4 +133,30 @@ dialog .path { margin-top: 18px; }
 .custom { display: grid; grid-template-columns: 2fr 3fr auto auto; gap: 6px; align-items: center; }
 .add-field { justify-self: start; display: flex; align-items: center; gap: 6px; border: 0; padding: 6px 8px; margin-left: -8px; color: var(--accent); }
 .inline { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); }
-.inline select { width: auto; }
+.inline select { width: auto; flex: none; }
+.setting-row { margin-top: 10px; }
+.setting + .hint { margin-top: 8px; }
+
+.launcher { height: 100%; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); }
+.launcher-search { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.launcher-search svg { width: 20px; height: 20px; color: var(--muted); }
+.launcher-search input { border: 0; background: none; padding: 0; font-size: 19px; outline: none; }
+.launcher ul { flex: 1; overflow: auto; padding: 6px; }
+.launcher li { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 8px; }
+.launcher li[aria-selected="true"] { background: var(--selected); }
+.launcher li > svg:first-child { color: var(--muted); }
+.launcher li b { font-weight: 600; flex: none; max-width: 60%; }
+.launcher li small { flex: 1; color: var(--muted); font-size: 12.5px; }
+.launcher li b, .launcher li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.launcher li .fav { width: 14px; height: 14px; }
+.launcher ul:empty { display: none; }
+.launcher .empty { flex: 1; align-content: center; }
+.launcher-error { padding: 12px 18px; }
+.launcher footer { display: flex; gap: 20px; padding: 8px 18px; min-height: 36px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+kbd { font: inherit; font-weight: 600; color: var(--ink); }
+
+.setting { display: grid; gap: 6px; margin-top: 14px; }
+.hotkey { display: flex; gap: 8px; }
+.hotkey button { white-space: nowrap; }
+.hotkey button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.hint { color: var(--muted); font-size: 12.5px; }

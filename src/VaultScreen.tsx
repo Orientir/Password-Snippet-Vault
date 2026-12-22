@@ -1,7 +1,8 @@
 import { Files, KeyRound, Link, Lock, Plus, Search, Settings as Gear, SquareAsterisk, Star, Tag } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText, type EntryView, type FieldRef, type Kind } from "./api";
-import { collectTags, fieldKey, matches, primaryField, sameTag, search, sortEntries, type Filter } from "./entries";
+import { collectTags, fieldKey, matches, primaryField, sameTag, type Filter } from "./entries";
+import { search } from "./fuzzy";
 import { EntryDetail } from "./EntryDetail";
 import { EntryForm } from "./EntryForm";
 import { EntryList } from "./EntryList";
@@ -41,7 +42,7 @@ export function VaultScreen({ vaultPath, onLocked }: Props) {
   useEffect(() => void reload(), [reload]);
 
   const visible = useMemo(
-    () => sortEntries(search((entries ?? []).filter((e) => matches(e, filter)), query)),
+    () => search((entries ?? []).filter((e) => matches(e, filter)), query),
     [entries, filter, query],
   );
   const tags = useMemo(() => collectTags(entries ?? []), [entries]);
@@ -148,7 +149,10 @@ export function VaultScreen({ vaultPath, onLocked }: Props) {
           <label className="search">
             <Search />
             <input ref={searchRef} autoFocus type="search" placeholder="Поиск" aria-label="Поиск" value={query}
-              autoComplete="off" spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={onSearchKey} />
+              autoComplete="off" spellCheck={false} onChange={(e) => {
+                setQuery(e.target.value);
+                setSelectedId(null);
+              }} onKeyDown={onSearchKey} />
           </label>
           <IconButton label="Новая запись (Ctrl+N)" className="add" onClick={openNew}><Plus /></IconButton>
         </div>
