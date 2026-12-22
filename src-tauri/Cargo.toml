@@ -3,6 +3,7 @@ name = "snippet-vault"
 description = "Локальный менеджер паролей, токенов и ссылок"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

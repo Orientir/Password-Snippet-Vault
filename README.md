@@ -100,3 +100,7 @@ npm run tauri build -- --target x86_64-pc-windows-gnu --bundles nsis
 ```
 
 </details>
+
+## Лицензия
+
+[MIT](LICENSE): пользуйтесь, меняйте и распространяйте свободно.

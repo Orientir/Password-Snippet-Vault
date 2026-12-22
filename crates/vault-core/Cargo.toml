@@ -3,6 +3,7 @@ name = "vault-core"
 description = "Криптография, формат файла и модель данных хранилища"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 aes-gcm = { version = "0.11", features = ["zeroize"] }
