@@ -76,7 +76,7 @@ def text(s):
         send(scan=ord(ch), flags=4 | 2)
 
 
-TAB, ENTER, SPACE, CTRL, ALT = 9, 13, 32, 17, 18
+TAB, ENTER, SPACE, CTRL, NOTHING = 9, 13, 32, 17, 0xE8
 
 
 def key(vk, ctrl=False):
@@ -99,9 +99,9 @@ def focus():
     else:
         shot("no-window")
         raise SystemExit("окно приложения не появилось")
-    send(ALT)
+    # Окно выводит вперёд только тот, от кого пришёл последний ввод. Клавиша без значения.
+    send(NOTHING), send(NOTHING, 0, 2)
     u32.SetForegroundWindow(window)
-    send(ALT, 0, 2)
     time.sleep(3)
 
 

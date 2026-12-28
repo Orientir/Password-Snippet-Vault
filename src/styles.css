@@ -51,6 +51,8 @@ textarea { resize: vertical; }
 .secret-input { position: relative; display: block; }
 .secret-input input { padding-right: 40px; }
 .secret-input .icon-btn { position: absolute; right: 2px; top: 50%; translate: 0 -50%; }
+/* В Windows у полей пароля есть свой глазок, наш был бы вторым. */
+::-ms-reveal { display: none; }
 .mono { font-family: var(--mono); }
 .error { color: var(--danger); }
 .ok { color: var(--accent); }
