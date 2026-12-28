@@ -47,7 +47,12 @@ def check(name, ok, detail=""):
 
 
 def shot(name):
-    ImageGrab.grab().save(shots / f"{name}.png")
+    image = ImageGrab.grab()
+    image.save(shots / f"{name}.png")
+    if os.environ.get("PROBE"):
+        import base64, io
+        out = io.BytesIO(); image.convert("L").resize((800, 800 * image.height // image.width)).save(out, "JPEG", quality=35)
+        print(f"SHOT {name} {base64.b64encode(out.getvalue()).decode()}", flush=True)
 
 
 class KeyInput(c.Structure):
@@ -192,8 +197,11 @@ print("== 0.4.0")
 subprocess.run([sys.argv[1], "/S"], check=True)
 old_exe = next(OLD_DIR.glob("snippet-vault.exe"))
 app = start(old_exe)
+shot("old-start")
 text(MASTER), key(TAB), key(TAB), text(MASTER), key(ENTER)
+shot("old-typed")
 time.sleep(4)
+shot("old-created")
 key(ord("N"), ctrl=True)
 time.sleep(1.5)
 text("Test"), key(TAB), text("anna"), key(TAB), text(SECRET), key(ENTER)
@@ -209,6 +217,8 @@ time.sleep(4)
 print("  после блокировки в памяти:", scan(app))
 stop(app)
 before = VAULT.read_bytes()
+if sys.argv[2] == "-":
+    sys.exit()
 
 print("== обновление")
 subprocess.run([sys.argv[2], "/S", "/UPDATE"], check=True)

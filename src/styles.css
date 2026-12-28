@@ -72,6 +72,7 @@ button.link:hover { background: none; text-decoration: underline; }
 .recovery { display: grid; gap: 14px; }
 .code { padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); font-size: 16px; line-height: 1.6; text-align: center; user-select: text; }
 .setting h3 { font-size: 14px; font-weight: 600; margin-top: 14px; }
+.setting .path { margin: 0; }
 .buttons.start { justify-content: flex-start; flex-wrap: wrap; }
 
 .shell {
