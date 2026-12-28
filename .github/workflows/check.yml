@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: check-${{ github.ref }}
@@ -70,3 +71,22 @@ jobs:
         with:
           name: shots
           path: shots
+
+  # Временно: показать, что ловушка срабатывает на прежнем установщике 0.5.0.
+  control:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh run download 52315980236 -n setup -D before
+          mkdir trap
+          printf '@echo off\r\necho got > "%%~dp0marker"\r\n' > trap/uninstall.bat
+          cp trap/uninstall.bat keep.bat
+          powershell -Command '$k="HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Snippet Vault"; New-Item -Force $k | Out-Null; Set-ItemProperty $k UninstallString ([char]34 + (Resolve-Path trap\uninstall.bat).Path + [char]34)'
+          before/*-setup.exe //S //UPDATE
+          ls -la trap || echo "папка удалена"
