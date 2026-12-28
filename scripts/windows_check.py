@@ -168,6 +168,8 @@ def scan(app):
 def start(exe):
     env = {**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={PORT}"}
     app = psutil.Process(subprocess.Popen([exe], env=env).pid)
+    # Первый запуск WebView2 на чистой машине долгий, а страница рисуется позже окна.
+    time.sleep(15)
     focus()
     return app
 
