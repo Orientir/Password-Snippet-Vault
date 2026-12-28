@@ -67,6 +67,7 @@ export interface Status {
   unlocked: boolean;
   has_recovery: boolean;
   weak_password: boolean;
+  process_protected: boolean;
   path: string;
 }
 
@@ -76,6 +77,8 @@ export const api = {
   createVault: (password: string) => invoke<string>("create_vault", { password }),
   recover: (code: string, password: string) => invoke<string>("recover", { code, password }),
   unlock: (password: string) => invoke<void>("unlock", { password }),
+  /** Пересоздаёт окна, чтобы в их памяти не остались введённый пароль и показанный код. */
+  forgetTyped: () => invoke<void>("forget_typed"),
   lock: () => invoke<void>("lock"),
   list: () => invoke<EntryView[]>("list_entries"),
   get: (id: string) => invoke<EntryDraft & { id: string }>("get_entry", { id }),
@@ -90,6 +93,8 @@ export const api = {
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   changePassword: (current: string, next: string) => invoke<string>("change_password", { current, new: next }),
   newRecoveryCode: (current: string) => invoke<string>("new_recovery_code", { current }),
+  /** Копирует выделенный секрет мимо журнала буфера, потом буфер очистится. */
+  copySecretText: (text: string) => invoke<void>("copy_secret_text", { text }),
   copyRecoveryCode: (code: string) => invoke<void>("copy_recovery_code", { code }),
   /** Здесь и ниже false: окно выбора файла закрыли. */
   chooseBackupDir: () => invoke<boolean>("choose_backup_dir"),

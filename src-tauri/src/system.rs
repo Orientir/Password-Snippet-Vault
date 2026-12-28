@@ -2,7 +2,8 @@
 //! но не останавливает того, кто эти права получил.
 
 /// Вызывается первой, пока нет ни окон, ни других потоков.
-pub fn harden() {
+/// Возвращает `false`, если Windows не включила защиту процесса.
+pub fn harden() -> bool {
     // Через эти переменные любая программа могла бы включить в окне режим отладки
     // и забрать из него пароли.
     for (name, _) in std::env::vars_os() {
@@ -11,11 +12,13 @@ pub fn harden() {
         }
     }
     #[cfg(windows)]
-    windows::deny_memory_access();
+    return windows::protect_process();
+    #[cfg(not(windows))]
+    true
 }
 
 #[cfg(windows)]
-pub use windows::watch_session;
+pub use windows::{remove_old_copy, watch_session};
 
 /// В Linux и macOS хранилище блокирует только таймер бездействия.
 #[cfg(not(windows))]
@@ -24,8 +27,10 @@ pub fn watch_session(_: impl Fn() + Send + 'static) {}
 #[cfg(windows)]
 mod windows {
     use std::cell::OnceCell;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
     use std::ptr::{null, null_mut};
-    use std::thread;
+    use std::{env, fs, thread};
 
     use windows_sys::core::{w, PCWSTR};
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
@@ -35,8 +40,13 @@ mod windows {
     use windows_sys::Win32::Security::{
         GetTokenInformation, SetKernelObjectSecurity, TokenUser, DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
     };
+    use windows_sys::Win32::System::ErrorReporting::{WerSetFlags, WER_FAULT_REPORTING_FLAG_NOHEAP};
+    use windows_sys::Win32::System::Registry::{RegDeleteTreeW, HKEY_CURRENT_USER};
     use windows_sys::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcessToken, ProcessExtensionPointDisablePolicy, SetProcessMitigationPolicy,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, MSG, PBT_APMSUSPEND,
         WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSW, WTS_SESSION_LOCK,
@@ -44,10 +54,27 @@ mod windows {
 
     const WATCHER: PCWSTR = w!("SnippetVaultSessionWatcher");
 
+    pub fn protect_process() -> bool {
+        let closed = deny_memory_access();
+        unsafe {
+            // Чужие библиотеки больше не загрузятся сюда через SetWindowsHookEx и AppInit_DLLs.
+            let mut policy: PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY = std::mem::zeroed();
+            policy.Anonymous.Flags = 1; // DisableExtensionPoints
+            let hooks_blocked = SetProcessMitigationPolicy(
+                ProcessExtensionPointDisablePolicy,
+                (&raw const policy).cast(),
+                size_of_val(&policy),
+            ) != 0;
+            // В отчёт о сбое не попадёт куча, где лежат записи.
+            let no_heap = WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP) == 0;
+            closed && hooks_blocked && no_heap
+        }
+    }
+
     /// Своему пользователю оставляет только SYNCHRONIZE, QUERY_LIMITED_INFORMATION и TERMINATE.
     /// Без явного запрета владельцу (OW) он мог бы вернуть себе остальные права.
-    pub fn deny_memory_access() {
-        let Some(user) = current_user_sid() else { return };
+    fn deny_memory_access() -> bool {
+        let Some(user) = current_user_sid() else { return false };
         let sddl: Vec<u16> = format!("D:P(A;;0x101001;;;{user})(A;;0x101001;;;OW)(A;;GA;;;SY)\0").encode_utf16().collect();
         unsafe {
             let mut descriptor = null_mut();
@@ -56,11 +83,13 @@ mod windows {
                 SDDL_REVISION_1,
                 &mut descriptor,
                 null_mut(),
-            ) != 0
+            ) == 0
             {
-                SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, descriptor);
-                LocalFree(descriptor);
+                return false;
             }
+            let ok = SetKernelObjectSecurity(GetCurrentProcess(), DACL_SECURITY_INFORMATION, descriptor) != 0;
+            LocalFree(descriptor);
+            ok
         }
     }
 
@@ -84,6 +113,37 @@ mod windows {
             LocalFree(text.cast());
             Some(sid)
         }
+    }
+
+    /// Копия до версии 0.5 стояла в папке пользователя, где её могла подменить любая программа.
+    /// Убираем её с обычными правами: установщику с правами администратора доверять этой папке нельзя.
+    pub fn remove_old_copy(desktop: Option<&Path>) {
+        let (Some(local), Some(roaming)) = (env::var_os("LOCALAPPDATA"), env::var_os("APPDATA")) else { return };
+        let dir = Path::new(&local).join("Snippet Vault");
+        if !dir.join("snippet-vault.exe").exists() && !dir.join("uninstall.exe").exists() {
+            return;
+        }
+        for file in ["snippet-vault.exe", "uninstall.exe"] {
+            let _ = fs::remove_file(dir.join(file));
+        }
+        let menu = Path::new(&roaming).join(r"Microsoft\Windows\Start Menu\Programs");
+        for folder in [Some(menu.as_path()), desktop].into_iter().flatten() {
+            let link = folder.join("Snippet Vault.lnk");
+            if fs::read(&link).is_ok_and(|bytes| points_to(&bytes, &dir)) {
+                let _ = fs::remove_file(link);
+            }
+        }
+        // Папка удалится, только если пуста. Не вышло сейчас, попробуем при следующем запуске.
+        if fs::remove_dir(&dir).is_ok() {
+            let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Snippet Vault");
+            unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key) };
+        }
+    }
+
+    /// Ярлык хранит путь в UTF-16, а сам файл разбирать для этого не нужно.
+    fn points_to(link: &[u8], dir: &Path) -> bool {
+        let path: Vec<u8> = dir.as_os_str().encode_wide().flat_map(u16::to_le_bytes).collect();
+        link.windows(path.len()).any(|part| part == path)
     }
 
     thread_local! {

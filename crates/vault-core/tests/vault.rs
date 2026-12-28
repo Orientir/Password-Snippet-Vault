@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 use vault_core::*;
 
-const PW: &str = "верный пароль 42";
+const PW: &str = "кит луна забор семь";
 const FAST: KdfParams = KdfParams { m_kib: 8 * 1024, t: 1, p: 1 };
 
 fn new_vault() -> (TempDir, PathBuf, Vault) {
@@ -201,7 +201,7 @@ fn recovery_code_sets_new_password() {
     v.add(account("GitHub")).unwrap();
     drop(v);
 
-    let new = "после восстановления 7";
+    let new = "чайник гроза велосипед мост";
     assert!(matches!(Vault::recover(&path, "0000-0000", new, FAST), Err(Error::WrongRecoveryCode)));
     assert!(matches!(Vault::recover(&path, PW, new, FAST), Err(Error::WrongRecoveryCode)));
     assert!(matches!(Vault::open(&path, &code), Err(Error::WrongPassword)));

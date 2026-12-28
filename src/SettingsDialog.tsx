@@ -90,7 +90,7 @@ export function SettingsDialog({ status, onStatusChanged, onClose }: Props) {
   if (issued) {
     return (
       <Dialog key="code" title="Новый код восстановления" onClose={() => setIssued("")} canDismiss={false}>
-        <RecoveryCode code={issued} onDone={() => setIssued("")} />
+        <RecoveryCode code={issued} onDone={() => void api.forgetTyped()} />
         <p className="hint">Прежний код больше не действует.</p>
       </Dialog>
     );
@@ -125,7 +125,10 @@ export function SettingsDialog({ status, onStatusChanged, onClose }: Props) {
       <details open={!status.has_recovery && !status.weak_password}>
         <summary>{status.has_recovery ? "Заменить код восстановления" : "Создать код восстановления"}</summary>
         <form onSubmit={newCode}>
-          <p className="hint">Код откроет хранилище, если вы забудете мастер-пароль.</p>
+          <p className="hint">
+            Код откроет хранилище, если вы забудете мастер-пароль.
+            {status.has_recovery && " Резервные копии с прежним кодом удалятся из папки, останется сегодняшняя."}
+          </p>
           <label>Мастер-пароль<SecretInput value={codePassword} onChange={(e) => setCodePassword(e.target.value)} /></label>
           <div className="buttons">
             <p className="error" role="alert">{codeError}</p>
@@ -136,6 +139,7 @@ export function SettingsDialog({ status, onStatusChanged, onClose }: Props) {
       <details open={status.weak_password}>
         <summary>Сменить мастер-пароль</summary>
         <form onSubmit={changePassword}>
+          <p className="hint">Резервные копии с прежним паролем удалятся из папки, останется сегодняшняя с новым.</p>
           <label>Текущий<SecretInput value={current} onChange={(e) => setCurrent(e.target.value)} /></label>
           <label>Новый<SecretInput value={next} onChange={(e) => setNext(e.target.value)} /></label>
           <label>Новый ещё раз<SecretInput value={repeat} onChange={(e) => setRepeat(e.target.value)} /></label>

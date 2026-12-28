@@ -17,6 +17,7 @@ use aes_gcm::{Aes256Gcm, Key, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
 use zeroize::Zeroizing;
 
+use crate::secret::{Secret, WipeStack, KEY_LEN};
 use crate::{Error, Result};
 
 const MAGIC: &[u8; 8] = b"SNVAULT\0";
@@ -24,7 +25,6 @@ const VERSION_NO_RECOVERY: u16 = 1;
 const VERSION: u16 = 2;
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
-const KEY_LEN: usize = 32;
 const TAG_LEN: usize = 16;
 
 const PREFIX_LEN: usize = 8 + 2 + 4 * 3 + SALT_LEN;
@@ -36,8 +36,6 @@ const HEADER_LEN: usize = V1_HEADER_LEN + KEY_SLOT_LEN;
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// 32 знака по 5 бит: 160 случайных бит перебрать невозможно.
 const CODE_CHARS: usize = 32;
-
-type Secret = Zeroizing<[u8; KEY_LEN]>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KdfParams {
@@ -80,6 +78,7 @@ pub(crate) struct Keyring {
 impl Keyring {
     /// Новый ключ данных под паролем и под новым кодом восстановления. Код возвращается один раз.
     pub fn create(password: &str, params: KdfParams) -> Result<(Self, Zeroizing<String>)> {
+        let _wipe = WipeStack;
         let params = params.check()?;
         let mut prefix = [0u8; PREFIX_LEN];
         prefix[..8].copy_from_slice(MAGIC);
@@ -89,7 +88,7 @@ impl Keyring {
         prefix[18..22].copy_from_slice(&params.p.to_le_bytes());
         fill_random(&mut prefix[22..])?;
 
-        let mut data_key = Secret::default();
+        let mut data_key = Secret::new()?;
         fill_random(&mut data_key[..])?;
         let code = new_code()?;
 
@@ -101,6 +100,7 @@ impl Keyring {
     }
 
     pub fn open(unlock: Unlock, file: &[u8]) -> Result<(Self, Zeroizing<Vec<u8>>)> {
+        let _wipe = WipeStack;
         let (header_len, params) = parse_header(file)?;
         let (header, rest) = file.split_at(header_len);
         let prefix = &header[..PREFIX_LEN];
@@ -125,6 +125,7 @@ impl Keyring {
 
     /// Собирает полный файл. Для каждого сохранения берётся новый nonce.
     pub fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {
+        let _wipe = WipeStack;
         let mut nonce = [0u8; NONCE_LEN];
         fill_random(&mut nonce)?;
         let body = encrypt(&self.data_key, &nonce, &self.header, plain)?;
@@ -163,11 +164,10 @@ fn wrap(secret: &str, prefix: &[u8], aad: &[u8], params: KdfParams, data_key: &S
 fn unwrap(secret: &str, prefix: &[u8], aad: &[u8], params: KdfParams, slot: &[u8]) -> Result<Option<Secret>> {
     let (nonce, wrapped) = slot.split_at(NONCE_LEN);
     let key = derive(secret, &prefix[22..], params)?;
-    Ok(decrypt(&key, nonce, aad, wrapped).map(|plain| {
-        let mut data_key = Secret::default();
-        data_key.copy_from_slice(&plain);
-        data_key
-    }))
+    let Some(plain) = decrypt(&key, nonce, aad, wrapped) else { return Ok(None) };
+    let mut data_key = Secret::new()?;
+    data_key.copy_from_slice(&plain);
+    Ok(Some(data_key))
 }
 
 /// Своя AAD не даёт выдать ячейку кода за ячейку пароля и наоборот.
@@ -207,7 +207,7 @@ fn fill_random(buf: &mut [u8]) -> Result<()> {
 
 fn derive(password: &str, salt: &[u8], params: KdfParams) -> Result<Secret> {
     let params = Params::new(params.m_kib, params.t, params.p, Some(KEY_LEN)).map_err(|_| Error::Crypto)?;
-    let mut key = Secret::default();
+    let mut key = Secret::new()?;
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(password.as_bytes(), salt, &mut key[..])
         .map_err(|_| Error::Crypto)?;

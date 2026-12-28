@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, State, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, State, Url, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 use crate::config::{Config, IDLE_LOCK_SECS};
 use crate::updates::{self, Available};
-use crate::{backup, launcher, lock_everywhere, notify_others, show_main, AppState};
+use crate::{backup, launcher, lock_everywhere, notify_others, rebuild_windows, show_main, AppState};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -60,6 +60,8 @@ pub struct Status {
     /// Есть ли код восстановления. У хранилищ до версии 0.5 его нет.
     has_recovery: bool,
     weak_password: bool,
+    /// Удалось ли закрыть память процесса от других программ.
+    process_protected: bool,
     path: String,
 }
 
@@ -71,6 +73,7 @@ pub fn status(state: State<AppState>) -> Status {
         unlocked: has_recovery.is_some(),
         has_recovery: has_recovery.unwrap_or(false),
         weak_password: state.weak_password.load(Ordering::Relaxed),
+        process_protected: state.process_protected,
         path: state.vault_path.display().to_string(),
     }
 }
@@ -91,7 +94,7 @@ pub fn unlock(window: WebviewWindow, state: State<AppState>, password: String) -
     let password = Zeroizing::new(password);
     let vault = Vault::open(&state.vault_path, &password).map_err(text)?;
     state.unlocked(vault, is_guessable(&password));
-    notify_others(&window);
+    rebuild_windows(window.app_handle().clone());
     Ok(())
 }
 
@@ -101,9 +104,15 @@ pub fn recover(window: WebviewWindow, state: State<AppState>, code: String, pass
     let (code, password) = (Zeroizing::new(code), Zeroizing::new(password));
     let (vault, code) = Vault::recover(&state.vault_path, &code, &password, KdfParams::default()).map_err(text)?;
     state.unlocked(vault, false);
-    state.back_up();
+    state.replace_backups();
     notify_others(&window);
     Ok(code.to_string())
+}
+
+/// Мастер-пароль ввели, а код восстановления показали и сохранили: странице пора их забыть.
+#[tauri::command(async)]
+pub fn forget_typed(app: AppHandle) {
+    rebuild_windows(app);
 }
 
 #[tauri::command(async)]
@@ -190,7 +199,8 @@ pub fn set_settings(state: State<AppState>, settings: Settings) -> CmdResult<()>
 #[tauri::command(async)]
 pub fn change_password(state: State<AppState>, current: String, new: String) -> CmdResult<String> {
     let (current, new) = (Zeroizing::new(current), Zeroizing::new(new));
-    let code = state.change(|v| v.change_password(&current, &new, KdfParams::default()))?;
+    let code = state.with(|v| v.change_password(&current, &new, KdfParams::default()))?;
+    state.replace_backups();
     state.weak_password.store(false, Ordering::Relaxed);
     Ok(code.to_string())
 }
@@ -198,7 +208,22 @@ pub fn change_password(state: State<AppState>, current: String, new: String) -> 
 #[tauri::command(async)]
 pub fn new_recovery_code(state: State<AppState>, current: String) -> CmdResult<String> {
     let current = Zeroizing::new(current);
-    state.change(|v| v.new_recovery_code(&current, KdfParams::default())).map(|code| code.to_string())
+    let (had_code, code) = state.with(|v| Ok((v.has_recovery(), v.new_recovery_code(&current, KdfParams::default())?)))?;
+    // Пароль прежний, поэтому старые копии опасны, только если открываются прежним кодом.
+    if had_code {
+        state.replace_backups();
+    } else {
+        state.back_up();
+    }
+    Ok(code.to_string())
+}
+
+/// Секрет, выделенный прямо в окне. До разблокировки настроек ещё нет.
+#[tauri::command(async)]
+pub fn copy_secret_text(state: State<AppState>, text: String) -> CmdResult<()> {
+    let value = Zeroizing::new(text);
+    let secs = state.vault().as_ref().map_or(Settings::default(), Vault::settings).clipboard_clear_secs;
+    state.clipboard.copy_secret(&value, Duration::from_secs(secs.into())).map_err(|e| format!("не удалось скопировать: {e}"))
 }
 
 /// Код вставляют в документ или на печать, поэтому времени больше, чем для пароля.

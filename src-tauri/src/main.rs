@@ -13,7 +13,7 @@ mod updates;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 use tauri::{App, AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -41,6 +41,8 @@ pub struct AppState {
     launcher_pinned: AtomicBool,
     /// Пароль, которым открыли хранилище, легко подобрать.
     weak_password: AtomicBool,
+    /// Windows закрыла память процесса от других программ.
+    process_protected: bool,
     /// Почему последняя резервная копия не сохранилась.
     backup_error: Mutex<Option<String>>,
     /// Системное время, а не `Instant`: часы сна тоже должны считаться бездействием.
@@ -54,7 +56,7 @@ fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl AppState {
-    fn new(app: &App) -> tauri::Result<Self> {
+    fn new(app: &App, process_protected: bool) -> tauri::Result<Self> {
         let config_path = app.path().app_config_dir()?.join("config.json");
         Ok(Self {
             vault_path: app.path().app_data_dir()?.join("vault.dat"),
@@ -66,6 +68,7 @@ impl AppState {
             update: Mutex::default(),
             launcher_pinned: AtomicBool::new(false),
             weak_password: AtomicBool::new(false),
+            process_protected,
             backup_error: Mutex::default(),
             last_used: Mutex::new(SystemTime::now()),
             #[cfg(windows)]
@@ -99,6 +102,17 @@ impl AppState {
         *self.backup_error() = dir.and_then(|dir| backup::save(&self.vault_path, &dir).err());
     }
 
+    /// После смены пароля или кода: прежние копии открываются тем, что могли подсмотреть.
+    /// Удаляем их, только если новая копия сохранилась.
+    fn replace_backups(&self) {
+        self.back_up();
+        let dir = self.config().backup_dir.clone();
+        let mut error = self.backup_error();
+        if let (Some(dir), None) = (dir, &*error) {
+            *error = backup::forget_old(&dir).err();
+        }
+    }
+
     /// Перед выходом: забыть ключ и убрать свой секрет из буфера.
     fn wipe(&self) {
         self.vault().take();
@@ -130,24 +144,27 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-fn lock_everywhere(app: &AppHandle) {
+/// Возвращает поток, который закрывает окна с секретами.
+fn lock_everywhere(app: &AppHandle) -> Option<JoinHandle<()>> {
     let state = app.state::<AppState>();
-    if state.vault().take().is_some() {
-        state.weak_password.store(false, Ordering::Relaxed);
-        state.launcher_pinned.store(false, Ordering::Relaxed);
-        let _ = app.emit(VAULT_CHANGED, ());
-        rebuild_windows(app.clone());
-    }
+    state.vault().take()?;
+    state.weak_password.store(false, Ordering::Relaxed);
+    state.launcher_pinned.store(false, Ordering::Relaxed);
+    let _ = app.emit(VAULT_CHANGED, ());
+    Some(rebuild_windows(app.clone()))
 }
 
 /// Введённый мастер-пароль и показанные секреты остаются в памяти страницы, и стереть их
 /// оттуда нельзя. Поэтому окна закрываются вместе со своими процессами и создаются заново.
-fn rebuild_windows(app: AppHandle) {
+/// Это нужно и при блокировке, и сразу после ввода мастер-пароля.
+fn rebuild_windows(app: AppHandle) -> JoinHandle<()> {
     // Не в обработчике события: в Windows создание окна оттуда зависает.
     thread::spawn(move || {
         static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
         let _guard = guard(&ONE_AT_A_TIME);
         let old = app.get_webview_window(MAIN).map(|w| Placement::of(&w));
+        // В мини-окне ввели пароль и ждут список, поэтому оно вернётся на экран.
+        let launcher_open = app.state::<AppState>().vault().is_some() && launcher::is_open(&app);
         for window in app.webview_windows().values() {
             let _ = window.destroy();
         }
@@ -161,7 +178,10 @@ fn rebuild_windows(app: AppHandle) {
         if create_main_window(&app, old.unwrap_or_default()).and_then(|()| launcher::create(&app)).is_err() {
             app.restart();
         }
-    });
+        if launcher_open {
+            launcher::show(&app);
+        }
+    })
 }
 
 /// Где и как стояло главное окно.
@@ -202,6 +222,8 @@ fn create_main_window(app: &AppHandle, at: Placement) -> tauri::Result<()> {
         .min_inner_size(760.0, 480.0)
         // Иначе WebView2 запоминает введённое в формы в своём профиле на диске.
         .general_autofill_enabled(false)
+        // На снимке и записи экрана вместо окна пусто.
+        .content_protected(true)
         .visible(false)
         .build()?;
     if let Some((position, size)) = at.bounds {
@@ -237,7 +259,11 @@ fn watch_idle(app: AppHandle) {
 }
 
 fn main() {
-    system::harden();
+    let process_protected = system::harden();
+    #[cfg(windows)]
+    if let Some(code) = updates::elevated::run_if_requested() {
+        std::process::exit(code);
+    }
     tauri::Builder::default()
         // Две копии приложения перезаписывали бы файл друг друга.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
@@ -245,8 +271,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .setup(|app| {
-            app.manage(AppState::new(app)?);
+        .setup(move |app| {
+            app.manage(AppState::new(app, process_protected)?);
             create_main_window(app.handle(), Placement::default())?;
             launcher::create(app.handle())?;
             tray::create(app)?;
@@ -255,8 +281,13 @@ fn main() {
             let handle = app.handle().clone();
             system::watch_session(move || {
                 handle.state::<AppState>().clipboard.clear_now();
-                lock_everywhere(&handle);
+                // Перед сном Windows ждёт ответа: успеваем закрыть окна до записи памяти на диск.
+                if let Some(closing) = lock_everywhere(&handle) {
+                    let _ = closing.join();
+                }
             });
+            #[cfg(windows)]
+            system::remove_old_copy(app.path().desktop_dir().ok().as_deref());
             updates::watch(app.handle().clone());
             Ok(())
         })
@@ -278,7 +309,9 @@ fn main() {
             commands::change_password,
             commands::new_recovery_code,
             commands::recover,
+            commands::copy_secret_text,
             commands::copy_recovery_code,
+            commands::forget_typed,
             commands::choose_backup_dir,
             commands::stop_backups,
             commands::export_backup,

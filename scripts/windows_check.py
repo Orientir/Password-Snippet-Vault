@@ -1,20 +1,32 @@
-"""Ставит 0.4.0, создаёт в ней хранилище, обновляет до новой версии и пробует украсть пароли.
+"""Ставит 0.4.0, создаёт в ней хранилище, обновляет до новой версии и пробует украсть пароли и права.
 
-Запуск только на одноразовой машине: python windows_check.py old-setup.exe new-setup.exe папка-для-снимков
+Запуск только на одноразовой машине: python windows_check.py old-setup.exe site папка-для-снимков
+В site лежат setup.exe и его подписи пробным ключом: 0.4.9.sig и 99.0.0.sig.
 """
 import ctypes as c
+import functools
+import http.server
+import json
 import os
+import shutil
+import struct
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import winreg
 from ctypes import wintypes as w
 from pathlib import Path
 
 import psutil
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 from PIL import ImageGrab
 
 MASTER, SECRET = "MasterZebra4821", "SecretWalrus7730"
+KEY = "ключ"
+COPIED = "CopyMe-Lynx-5521"
 PORT = 9222
 OLD_DIR = Path(os.environ["LOCALAPPDATA"]) / "Snippet Vault"
 NEW_DIR = Path(os.environ["PROGRAMFILES"]) / "Snippet Vault"
@@ -30,6 +42,11 @@ k32.GetCurrentProcess.restype = w.HANDLE
 k32.ReadProcessMemory.argtypes = [w.HANDLE, c.c_void_p, c.c_void_p, c.c_size_t, c.POINTER(c.c_size_t)]
 k32.VirtualQueryEx.argtypes = [w.HANDLE, c.c_void_p, c.c_void_p, c.c_size_t]
 k32.CloseHandle.argtypes = [w.HANDLE]
+k32.GetProcessMitigationPolicy.argtypes = [w.HANDLE, c.c_int, c.c_void_p, c.c_size_t]
+k32.GlobalLock.restype, k32.GlobalLock.argtypes = c.c_void_p, [c.c_void_p]
+k32.GlobalUnlock.argtypes = [c.c_void_p]
+u32.GetClipboardData.restype = c.c_void_p
+u32.GetWindowDisplayAffinity.argtypes = [w.HWND, c.POINTER(w.DWORD)]
 adv.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, c.POINTER(w.HANDLE)]
 adv.AdjustTokenPrivileges.argtypes = [w.HANDLE, w.BOOL, c.c_void_p, w.DWORD, c.c_void_p, c.c_void_p]
 u32.FindWindowW.restype = w.HWND
@@ -71,18 +88,19 @@ def text(s):
         send(scan=ord(ch), flags=4 | 2)
 
 
-TAB, ENTER, CTRL, NOTHING = 9, 13, 17, 0xE8
+TAB, ENTER, SHIFT, CTRL, SPACE, NOTHING = 9, 13, 16, 17, 32, 0xE8
 
 
-def key(vk, ctrl=False):
-    if ctrl:
-        send(CTRL)
+def key(vk, ctrl=False, shift=False):
+    held = CTRL if ctrl else SHIFT if shift else None
+    if held:
+        send(held)
     # Скан-код нужен странице: она смотрит на физическую клавишу.
     scan = u32.MapVirtualKeyW(vk, 0)
     send(vk, scan)
     send(vk, scan, 2)
-    if ctrl:
-        send(CTRL, 0, 2)
+    if held:
+        send(held, 0, 2)
 
 
 def focus():
@@ -142,22 +160,31 @@ def memory(pid):
     k32.CloseHandle(handle)
 
 
+def data_key():
+    """Ключ данных из файла хранилища: так его получает и само приложение."""
+    file = VAULT.read_bytes()
+    m, t, p = struct.unpack("<III", file[10:22])
+    wrapping = Argon2id(salt=file[22:38], length=32, iterations=t, lanes=p, memory_cost=m).derive(MASTER.encode())
+    return AESGCM(wrapping).decrypt(file[38:50], file[50:98], file[:38])
+
+
 def scan(app):
-    """Сколько раз мастер-пароль и пароль записи встречаются в памяти приложения и его окон."""
-    found = {MASTER: 0, SECRET: 0}
+    """Сколько раз мастер-пароль, пароль записи и ключ встречаются в памяти приложения и его окон."""
+    needles = {name: [name.encode(), name.encode("utf-16le")] for name in (MASTER, SECRET)} | {KEY: [data_key()]}
+    found = dict.fromkeys(needles, 0)
     for process in [app, *app.children(recursive=True)]:
         try:
             name, here = process.name(), dict.fromkeys(found, 0)
             for data in memory(process.pid):
-                for needle in found:
-                    here[needle] += data.count(needle.encode()) + data.count(needle.encode("utf-16le"))
+                for name_, forms in needles.items():
+                    here[name_] += sum(map(data.count, forms))
         except (psutil.NoSuchProcess, OSError) as e:
             print("    пропущен:", e)
             continue
-        print(f"    {process.pid} {name}: мастер-пароль {here[MASTER]}, пароль записи {here[SECRET]}")
+        print(f"    {process.pid} {name}: мастер-пароль {here[MASTER]}, пароль записи {here[SECRET]}, ключ {here[KEY]}")
         for needle in found:
             found[needle] += here[needle]
-    return found[MASTER], found[SECRET]
+    return found[MASTER], found[SECRET], found[KEY]
 
 
 def start(exe):
@@ -167,6 +194,29 @@ def start(exe):
     time.sleep(15)
     focus()
     return app
+
+
+def hooks_blocked(pid):
+    handle, flags = k32.OpenProcess(0x400, False, pid), w.DWORD()
+    k32.GetProcessMitigationPolicy(handle, 6, c.byref(flags), c.c_size_t(4))
+    k32.CloseHandle(handle)
+    return flags.value & 1 == 1
+
+
+def clipboard():
+    """Текст в буфере и стоит ли пометка, по которой журнал его пропускает."""
+    mark = u32.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing")
+    for _ in range(20):
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.2)
+    data = u32.GetClipboardData(13)
+    copied = c.wstring_at(k32.GlobalLock(data)) if data else None
+    if data:
+        k32.GlobalUnlock(data)
+    private = bool(u32.IsClipboardFormatAvailable(mark))
+    u32.CloseClipboard()
+    return copied, private
 
 
 def debug_port_open():
@@ -212,37 +262,61 @@ print("  после блокировки в памяти:", scan(app))
 stop(app)
 before = VAULT.read_bytes()
 
-print("== обновление")
-subprocess.run([sys.argv[2], "/S", "/UPDATE"], check=True)
+print("== установка, когда вирус подменил путь к деинсталлятору")
+site = Path(sys.argv[2])
+trap = Path(tempfile.mkdtemp())
+(trap / "uninstall.bat").write_text(f'@echo off\r\necho got > "{trap / "marker"}"\r\n')
+with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL, 0, winreg.KEY_SET_VALUE) as uninstall:
+    winreg.SetValueEx(uninstall, "UninstallString", 0, winreg.REG_SZ, f'"{trap / "uninstall.bat"}"')
+subprocess.run([site / "setup.exe", "/S", "/UPDATE"], check=True)
 exe = NEW_DIR / "snippet-vault.exe"
 check("приложение стоит в Program Files", exe.exists())
-check("старая копия удалена", not old_exe.exists() and not installed_for_user(), list(OLD_DIR.glob("*")))
+check("установщик не запустил чужую программу", not (trap / "marker").exists())
+check("установщик не удалил чужой файл", (trap / "uninstall.bat").exists())
 check("хранилище не тронуто", VAULT.read_bytes() == before)
-links = [link for folder in SHORTCUTS for link in folder.rglob("Snippet Vault.lnk")]
-check("в меню «Пуск» один ярлык", len(links) == 1, links)
 acl = subprocess.run(["icacls", exe], capture_output=True, text=True).stdout
 check("обычный пользователь не может заменить программу", "Users:(I)(RX)" in acl and "Users:(I)(F)" not in acl, acl.strip())
 
 print("== новая версия")
 app = start(exe)
+check("старая копия удалена", not old_exe.exists() and not installed_for_user(), list(OLD_DIR.glob("*")))
+links = [link for folder in SHORTCUTS for link in folder.rglob("Snippet Vault.lnk")]
+check("в меню «Пуск» один ярлык", len(links) == 1, links)
 check("режим отладки окна не включается", not debug_port_open())
 text(MASTER), key(ENTER)
-time.sleep(4)
+time.sleep(8)
 shot("new-unlocked")
 debug_privilege(False)
 check("память ядра закрыта для других программ", not can_read_memory(app.pid))
 debug_privilege(True)
-key(TAB), key(TAB)
+check("чужие библиотеки через хуки не загрузятся", hooks_blocked(app.pid))
+window = u32.FindWindowW(None, "Snippet Vault")
+affinity = w.DWORD()
+u32.GetWindowDisplayAffinity(window, c.byref(affinity))
+check("окна нет на снимках экрана", affinity.value == 0x11, affinity.value)
 opened = scan(app)
-check("хранилище 0.4.0 открылось", opened[1] > 0, opened)
+check("хранилище 0.4.0 открылось", opened[1] > 0 and opened[2] > 0, opened)
+check("после входа мастер-пароля в памяти нет", opened[0] == 0)
+
+print("== копирование показанного пароля через Ctrl+C")
+focus()
+key(ord("N"), ctrl=True)
+time.sleep(1.5)
+text("Copy"), key(TAB), key(TAB), text(COPIED), key(TAB), key(SPACE), key(TAB, shift=True)
+key(ord("A"), ctrl=True), key(ord("C"), ctrl=True)
+time.sleep(1.5)
+copied, private = clipboard()
+check("пароль скопирован с пометкой «не хранить в журнале»", copied == COPIED and private, (copied, private))
+time.sleep(32)
+check("буфер очистился сам", clipboard()[0] is None)
 key(ord("L"), ctrl=True)
 time.sleep(5)
 shot("new-locked")
-check("после Ctrl+L в памяти нет паролей", scan(app) == (0, 0))
+check("после Ctrl+L в памяти нет паролей", scan(app) == (0, 0, 0))
 
 focus()
 text(MASTER), key(ENTER)
-time.sleep(4)
+time.sleep(8)
 check("после пересоздания окон хранилище открывается", scan(app)[1] > 0)
 watcher = u32.FindWindowW("SnippetVaultSessionWatcher", None)
 check("окно-наблюдатель за блокировкой есть", bool(watcher))
@@ -250,16 +324,71 @@ WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK = 0x02B1, 7
 u32.PostMessageW(watcher, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0)
 time.sleep(5)
 shot("session-locked")
-check("блокировка Windows закрывает хранилище", scan(app) == (0, 0))
+check("блокировка Windows закрывает хранилище", scan(app) == (0, 0, 0))
 
 focus()
 text(MASTER), key(ENTER)
-time.sleep(4)
+time.sleep(8)
 WM_POWERBROADCAST, PBT_APMSUSPEND = 0x0218, 4
 u32.PostMessageW(watcher, WM_POWERBROADCAST, PBT_APMSUSPEND, 0)
 time.sleep(5)
-check("уход в сон закрывает хранилище", scan(app) == (0, 0))
+check("уход в сон закрывает хранилище", scan(app) == (0, 0, 0))
 check("приложение продолжает работать", app.is_running())
 stop(app)
+
+print("== установка обновления с правами администратора")
+uninstaller, checked = NEW_DIR / "uninstall.exe", NEW_DIR / "update" / "setup.exe"
+
+
+def install_update(name, signature, change=b""):
+    """Код завершения помощника. Удалённый uninstall.exe покажет, что установщик отработал."""
+    folder = Path(tempfile.mkdtemp())
+    (folder / "update.bin").write_bytes((site / "setup.exe").read_bytes() + change)
+    shutil.copy(site / signature, folder / "update.sig")
+    uninstaller.unlink(missing_ok=True)
+    code = subprocess.run([exe, "--install-update", folder]).returncode
+    print("   ", name, "код", code)
+    return code
+
+
+def wait_for(path, seconds=90):
+    for _ in range(seconds):
+        if path.exists():
+            return True
+        time.sleep(1)
+    return False
+
+
+def stop_all():
+    for process in psutil.process_iter(["name"]):
+        if process.info["name"] == "snippet-vault.exe":
+            stop(process)
+
+
+check("подменённый файл отклонён", install_update("подмена", "99.0.0.sig", b"x") != 0 and not checked.exists())
+check("старая версия отклонена", install_update("старая", "0.4.9.sig") != 0 and not checked.exists())
+check("подписанная новая версия принята", install_update("новая", "99.0.0.sig") == 0)
+check("установщик отработал", wait_for(uninstaller))
+time.sleep(15)
+stop_all()
+
+print("== кнопка «Обновить»")
+latest = {"version": "99.0.0", "platforms": {"windows-x86_64": {
+    "url": "http://127.0.0.1:8123/setup.exe", "signature": (site / "99.0.0.sig").read_text().strip()}}}
+(site / "latest.json").write_text(json.dumps(latest))
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=site)
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+uninstaller.unlink()
+app = start(exe)
+# Фокус в поле пароля, кнопка стоит прямо перед ним.
+time.sleep(5)
+key(TAB, shift=True), key(ENTER)
+check("обновление по кнопке установилось", wait_for(uninstaller))
+time.sleep(15)
+running = [p for p in psutil.process_iter(["name"]) if p.info["name"] == "snippet-vault.exe"]
+check("после обновления приложение запустилось снова", len(running) == 1 and running[0].pid != app.pid, running)
+check("хранилище на месте", VAULT.read_bytes() == before)
+stop_all()
 
 sys.exit(f"Не прошли: {', '.join(failures)}" if failures else 0)

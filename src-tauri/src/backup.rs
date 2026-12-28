@@ -36,6 +36,15 @@ pub fn restore(copy: &Path, vault: &Path) -> Result<(), String> {
     write_atomic(vault, &bytes).map_err(|e| text(&e))
 }
 
+/// Удаляет свои прежние копии, кроме сегодняшней: она уже с новым паролем.
+pub fn forget_old(dir: &Path) -> Result<(), String> {
+    let prefix = prefix();
+    let today = format!("{prefix}{}.{EXTENSION}", date(SystemTime::now()));
+    mine(dir, &prefix)
+        .and_then(|files| files.iter().filter(|p| !p.ends_with(&today)).try_for_each(fs::remove_file))
+        .map_err(|e| format!("не удалось удалить копии с прежним паролем: {e}"))
+}
+
 /// В общей папке лежат копии разных людей и компьютеров, свои узнаём по началу имени.
 fn prefix() -> String {
     let var = |names: [&str; 2]| names.iter().find_map(|n| std::env::var(n).ok()).unwrap_or_default();
@@ -43,12 +52,18 @@ fn prefix() -> String {
     format!("snippet-vault-{}-{}-", clean(var(["USERNAME", "USER"])), clean(var(["COMPUTERNAME", "HOSTNAME"])))
 }
 
-fn prune(dir: &Path, prefix: &str) -> io::Result<()> {
-    let mut mine: Vec<PathBuf> = fs::read_dir(dir)?
+/// От старых к новым.
+fn mine(dir: &Path, prefix: &str) -> io::Result<Vec<PathBuf>> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)?
         .filter_map(|e| Some(e.ok()?.path()))
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| is_mine(n, prefix)))
         .collect();
-    mine.sort();
+    files.sort();
+    Ok(files)
+}
+
+fn prune(dir: &Path, prefix: &str) -> io::Result<()> {
+    let mine = mine(dir, prefix)?;
     let extra = mine.len().saturating_sub(KEEP);
     mine[..extra].iter().try_for_each(fs::remove_file)
 }
@@ -81,6 +96,21 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn only_own_old_copies_are_forgotten() {
+        let dir = std::env::temp_dir().join(format!("sv-forget-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join(format!("{}2020-01-02.vault", prefix()));
+        let today = dir.join(format!("{}{}.vault", prefix(), date(SystemTime::now())));
+        let foreign = dir.join("snippet-vault-someone-else-2020-01-02.vault");
+        for file in [&old, &today, &foreign] {
+            fs::write(file, "").unwrap();
+        }
+        forget_old(&dir).unwrap();
+        assert!(!old.exists() && today.exists() && foreign.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn dates() {

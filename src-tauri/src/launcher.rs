@@ -22,6 +22,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .skip_taskbar(true)
         .visible(false)
         .general_autofill_enabled(false)
+        .content_protected(true)
         .build()?;
     let handle = app.clone();
     window.on_window_event(move |event| match event {
@@ -55,10 +56,19 @@ pub fn toggle(app: &AppHandle) {
         return;
     }
     focus::remember(app);
+    show(app);
+}
+
+pub fn show(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(LABEL) else { return };
     place(app, &window);
     let _ = window.show();
     let _ = window.set_focus();
     let _ = window.emit_to(LABEL, "launcher-shown", ());
+}
+
+pub fn is_open(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL).is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
 /// Пока заполняют форму, окно не прячется при уходе в другую программу: туда идут за данными.

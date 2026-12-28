@@ -131,6 +131,11 @@ export function VaultScreen({ status, onLocked, onStatusChanged }: Props) {
 
   return (
     <>
+    {!status.process_protected && (
+      <div className="update" role="alert">
+        <p>Windows не включила защиту памяти приложения. Перезапустите его и проверьте компьютер антивирусом.</p>
+      </div>
+    )}
     {advice && (
       <div className="update" role="status">
         <p>{advice}</p>

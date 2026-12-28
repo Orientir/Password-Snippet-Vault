@@ -3,6 +3,7 @@
 mod crypto;
 mod error;
 mod model;
+mod secret;
 mod strength;
 mod vault;
 

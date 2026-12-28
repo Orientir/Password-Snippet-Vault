@@ -24,7 +24,10 @@ export function RecoveryCode({ code, onDone }: { code: string; onDone: () => voi
         Если забудете мастер-пароль, этот код откроет хранилище. Запишите его на бумаге или сдайте
         в сейф. Не храните его на этом же компьютере: код открывает все записи.
       </p>
-      <output className="code mono" aria-label="Код восстановления">{code}</output>
+      <output className="code mono" aria-label="Код восстановления" onCopy={(e) => {
+        e.preventDefault();
+        void copy();
+      }}>{code}</output>
       <div className="inline">
         <span className="hint" role="status">{message}</span>
         <button type="button" onClick={() => void copy()}>Скопировать</button>

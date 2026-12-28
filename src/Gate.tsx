@@ -76,7 +76,7 @@ export function Gate({ isNew, path, onUnlocked, onRestored }: Props) {
         <div className="gate-box">
           <LockKeyhole className="gate-icon" />
           <h1>Сохраните код восстановления</h1>
-          <RecoveryCode code={issued} onDone={onUnlocked} />
+          <RecoveryCode code={issued} onDone={() => void api.forgetTyped()} />
         </div>
       </main>
     );
@@ -90,7 +90,7 @@ export function Gate({ isNew, path, onUnlocked, onRestored }: Props) {
         <h1>{title}</h1>
         {isNew && (
           <p>
-            Он открывает все записи и нигде не сохраняется. Лучше всего подойдут три-четыре
+            Он открывает все записи и нигде не сохраняется. Лучше всего подойдут четыре
             несвязанных слова.
           </p>
         )}
