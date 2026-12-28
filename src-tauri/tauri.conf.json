@@ -17,8 +17,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGQzQwNTQwRTQwNjAzNEYKUldSUEF3YmtRQVhFZjJ5dzR0VjJPRTB6MnBYbmE1WEJKa3cxZGs1bDgxallqRmJkNGhjd01Pei8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE5QTAwMDUxQTk3NjI3MTAKUldRUUozYXBVUUNncVV1YkZSalhWREc1MEZDYXdCNURYSEhaeXpaMkZoNEVIbWJNMHp4ekNGUTYK",
       "endpoints": ["https://github.com/Orientir/Password-Snippet-Vault/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
       "windows": { "installMode": "passive" }
     }
   },
@@ -29,7 +30,7 @@
     "shortDescription": "Локальный менеджер паролей, токенов и ссылок",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "windows": {
-      "nsis": { "languages": ["Russian", "English"], "installMode": "currentUser" }
+      "nsis": { "languages": ["Russian", "English"], "installMode": "perMachine", "installerHooks": "installer.nsh" }
     }
   }
 }

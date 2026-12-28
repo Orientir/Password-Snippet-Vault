@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 use vault_core::*;
 
-const PW: &str = "верный пароль 42";
+const PW: &str = "кит луна забор семь";
 const FAST: KdfParams = KdfParams { m_kib: 8 * 1024, t: 1, p: 1 };
 
 fn new_vault() -> (TempDir, PathBuf, Vault) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault.dat");
-    let vault = Vault::create(&path, PW, FAST).unwrap();
+    let (vault, _) = Vault::create(&path, PW, FAST).unwrap();
     (dir, path, vault)
 }
 
@@ -78,7 +78,7 @@ fn any_changed_byte_is_detected() {
     let good = fs::read(&path).unwrap();
     // Заголовок проверяем побайтно, тело — выборочно. Параметры KDF (10..22) отдельно:
     // их изменение может законно запустить тяжёлый Argon2.
-    for i in (0..10).chain(22..98).chain((98..good.len()).step_by(37)).chain([good.len() - 1]) {
+    for i in (0..10).chain(22..98).chain((158..good.len()).step_by(37)).chain([good.len() - 1]) {
         let mut bad = good.clone();
         bad[i] ^= 1;
         fs::write(&path, &bad).unwrap();
@@ -88,7 +88,7 @@ fn any_changed_byte_is_detected() {
     weaker[14] = 2;
     fs::write(&path, &weaker).unwrap();
     assert!(Vault::open(&path, PW).is_err());
-    for len in [0, 5, 9, 60, 97, 110, good.len() - 1] {
+    for len in [0, 5, 9, 60, 97, 110, 157, 170, good.len() - 1] {
         fs::write(&path, &good[..len]).unwrap();
         assert!(Vault::open(&path, PW).is_err(), "длина {len}");
     }
@@ -111,9 +111,9 @@ fn every_save_is_encrypted_anew() {
     let one = fs::read(&path).unwrap();
     v.set_favorite(id, true).unwrap();
     let two = fs::read(&path).unwrap();
-    assert_eq!(one[..98], two[..98]);
-    assert_ne!(one[98..110], two[98..110], "nonce повторился");
-    assert_ne!(one[110..], two[110..]);
+    assert_eq!(one[..158], two[..158]);
+    assert_ne!(one[158..170], two[158..170], "nonce повторился");
+    assert_ne!(one[170..], two[170..]);
 }
 
 #[test]
@@ -183,4 +183,69 @@ fn failed_save_keeps_memory_and_disk_in_step() {
     assert!(v.add(account("y")).is_err());
     assert_eq!(v.views().len(), 1);
     assert_eq!(Vault::open(&path, PW).unwrap().views().len(), 1);
+}
+
+#[test]
+fn guessable_master_password_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.dat");
+    assert!(matches!(Vault::create(&path, "1234567890", FAST), Err(Error::GuessablePassword)));
+    assert!(!path.exists());
+}
+
+#[test]
+fn recovery_code_sets_new_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.dat");
+    let (mut v, code) = Vault::create(&path, PW, FAST).unwrap();
+    v.add(account("GitHub")).unwrap();
+    drop(v);
+
+    let new = "чайник гроза велосипед мост";
+    assert!(matches!(Vault::recover(&path, "0000-0000", new, FAST), Err(Error::WrongRecoveryCode)));
+    assert!(matches!(Vault::recover(&path, PW, new, FAST), Err(Error::WrongRecoveryCode)));
+    assert!(matches!(Vault::open(&path, &code), Err(Error::WrongPassword)));
+    // Код вводят с бумаги: регистр и разделители не важны.
+    let typed = code.to_lowercase().replace('-', " ").replace('0', "o").replace('1', "l");
+    let (v, next) = Vault::recover(&path, &typed, new, FAST).unwrap();
+    assert_eq!(v.views().len(), 1);
+    drop(v);
+
+    assert!(!dir.path().join("vault.dat.bak").exists());
+    assert!(matches!(Vault::open(&path, PW), Err(Error::WrongPassword)));
+    assert!(matches!(Vault::recover(&path, &code, new, FAST), Err(Error::WrongRecoveryCode)));
+    assert_eq!(Vault::open(&path, new).unwrap().views().len(), 1);
+    assert!(Vault::recover(&path, &next, PW, FAST).is_ok());
+}
+
+/// Файл записан версией 0.4.0, до кодов восстановления. Пароль в нём слабый по нынешним меркам.
+#[test]
+fn old_file_opens_and_upgrades() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.dat");
+    fs::write(&path, include_bytes!("vault-0.4.0.dat")).unwrap();
+    let old = "1234567890";
+    assert!(matches!(Vault::recover(&path, "0", PW, FAST), Err(Error::NoRecovery)));
+
+    let mut v = Vault::open(&path, old).unwrap();
+    assert!(!v.has_recovery());
+    v.add(account("новая")).unwrap();
+    drop(v);
+    let mut v = Vault::open(&path, old).unwrap();
+    assert!(!v.has_recovery(), "обычное сохранение не меняет формат");
+    let code = v.new_recovery_code(old, FAST).unwrap();
+    assert!(v.has_recovery());
+    drop(v);
+    assert_eq!(Vault::open(&path, old).unwrap().views().len(), 2);
+    assert_eq!(Vault::recover(&path, &code, PW, FAST).unwrap().0.views().len(), 2);
+}
+
+#[test]
+fn deleted_entry_leaves_the_previous_copy_too() {
+    let (dir, _p, mut v) = new_vault();
+    let id = v.add(account("GitHub")).unwrap();
+    v.set_favorite(id, true).unwrap();
+    v.delete(id).unwrap();
+    let bak = Vault::open(&dir.path().join("vault.dat.bak"), PW).unwrap();
+    assert!(bak.views().is_empty());
 }

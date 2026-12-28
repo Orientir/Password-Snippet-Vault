@@ -1,0 +1,5 @@
+common-ru.txt: 20 000 самых частых русских слов из трёх и более букв, частые выше.
+Получен из данных библиотеки wordfreq 3.1.1 (Robyn Speer), https://github.com/rspeer/wordfreq
+Изменения: оставлены только слова из русских букв, «ё» заменена на «е», частоты убраны.
+Лицензия файла common-ru.txt: Creative Commons Attribution-ShareAlike 4.0,
+https://creativecommons.org/licenses/by-sa/4.0/

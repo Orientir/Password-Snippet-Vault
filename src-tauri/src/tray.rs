@@ -37,7 +37,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" | "update" => show_main(app),
             "launcher" => launcher::toggle(app),
-            "lock" => lock_everywhere(app),
+            "lock" => drop(lock_everywhere(app)),
             "quit" => app.exit(0),
             _ => {}
         })

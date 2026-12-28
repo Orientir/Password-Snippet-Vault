@@ -1,6 +1,6 @@
 import { Files, KeyRound, Link, Lock, Plus, Search, Settings as Gear, SquareAsterisk, Star, Tag } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, errorText, onAppEvent, type EntryView, type FieldRef, type Kind } from "./api";
+import { api, errorText, onAppEvent, type EntryView, type FieldRef, type Kind, type Status } from "./api";
 import { collectTags, fieldKey, matches, primaryField, sameTag, type Filter } from "./entries";
 import { search } from "./fuzzy";
 import { EntryDetail } from "./EntryDetail";
@@ -14,11 +14,12 @@ type Modal = { type: "form"; id: string | null; kind: Kind } | { type: "settings
 export type CopyFn = (id: string, field: FieldRef) => void;
 
 interface Props {
-  vaultPath: string;
+  status: Status;
   onLocked: () => void;
+  onStatusChanged: () => void;
 }
 
-export function VaultScreen({ vaultPath, onLocked }: Props) {
+export function VaultScreen({ status, onLocked, onStatusChanged }: Props) {
   const [entries, setEntries] = useState<EntryView[] | null>(null);
   const [filter, setFilter] = useState<Filter>({ by: "all" });
   const [query, setQuery] = useState("");
@@ -26,6 +27,7 @@ export function VaultScreen({ vaultPath, onLocked }: Props) {
   const [modal, setModal] = useState<Modal>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
   const [clearAt, setClearAt] = useState<number | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -38,7 +40,10 @@ export function VaultScreen({ vaultPath, onLocked }: Props) {
     }
   }, []);
 
-  const reload = useCallback(() => attempt(async () => setEntries(await api.list())), [attempt]);
+  const reload = useCallback(() => attempt(async () => {
+    setEntries(await api.list());
+    setBackupError((await api.getConfig()).backup_error);
+  }), [attempt]);
   useEffect(() => void reload(), [reload]);
   useEffect(() => onAppEvent("vault-changed", () => void reload()), [reload]);
 
@@ -120,7 +125,23 @@ export function VaultScreen({ vaultPath, onLocked }: Props) {
     </button>
   );
 
+  const advice = status.weak_password
+    ? "Ваш мастер-пароль легко подобрать. Смените его в настройках."
+    : !status.has_recovery && "Создайте код восстановления: без него забытый мастер-пароль не вернуть.";
+
   return (
+    <>
+    {!status.process_protected && (
+      <div className="update" role="alert">
+        <p>Windows не включила защиту памяти приложения. Перезапустите его и проверьте компьютер антивирусом.</p>
+      </div>
+    )}
+    {advice && (
+      <div className="update" role="status">
+        <p>{advice}</p>
+        <button type="button" onClick={() => setModal({ type: "settings" })}>Открыть настройки</button>
+      </div>
+    )}
     <div className="shell">
       <aside>
         <nav aria-label="Категории">
@@ -187,6 +208,7 @@ export function VaultScreen({ vaultPath, onLocked }: Props) {
 
       <div className="status" role="status">
         {error ? <span className="error">{error}</span>
+          : backupError ? <span className="error">{errorText(backupError)}</span>
           : clearAt && <ClipboardCountdown key={clearAt} until={clearAt} onDone={() => setClearAt(null)} />}
       </div>
 
@@ -199,8 +221,14 @@ export function VaultScreen({ vaultPath, onLocked }: Props) {
             setSelectedId(id);
           }} />
       )}
-      {modal?.type === "settings" && <SettingsDialog vaultPath={vaultPath} onClose={() => setModal(null)} />}
+      {modal?.type === "settings" && (
+        <SettingsDialog status={status} onStatusChanged={onStatusChanged} onClose={() => {
+          setModal(null);
+          void reload();
+        }} />
+      )}
     </div>
+    </>
   );
 }
 

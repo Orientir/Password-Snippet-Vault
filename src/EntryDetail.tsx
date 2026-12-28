@@ -75,7 +75,12 @@ function Field({ field, copied, onCopy, onReveal, onOpen }: FieldProps) {
   return (
     <div className="field">
       <dt>{name}</dt>
-      <dd className={field.secret ? "mono" : ""}>
+      <dd className={field.secret ? "mono" : ""} onCopy={(e) => {
+        if (!field.secret) return;
+        // Обычное копирование попало бы в журнал Win+V и осталось в буфере навсегда.
+        e.preventDefault();
+        onCopy();
+      }} onDragStart={(e) => field.secret && e.preventDefault()}>
         {value === null ? <span aria-label="Скрыто">••••••••••</span>
           : expires ? formatDate(value) : value}
         {expires?.text && <span className={expires.urgent ? "badge urgent" : "badge"}>{expires.text}</span>}

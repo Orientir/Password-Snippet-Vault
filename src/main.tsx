@@ -19,9 +19,9 @@ function App() {
     <div className="app">
       <UpdateBanner />
       {status.unlocked ? (
-        <VaultScreen vaultPath={status.path} onLocked={refresh} />
+        <VaultScreen status={status} onLocked={refresh} onStatusChanged={refresh} />
       ) : (
-        <Gate key={String(status.exists)} isNew={!status.exists} path={status.path} onUnlocked={refresh} />
+        <Gate key={String(status.exists)} isNew={!status.exists} path={status.path} onUnlocked={refresh} onRestored={refresh} />
       )}
     </div>
   );

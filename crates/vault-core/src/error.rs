@@ -10,6 +10,12 @@ pub enum Error {
     UnsupportedVersion,
     #[error("мастер-пароль слишком короткий: нужно не меньше {0} символов")]
     WeakPassword(usize),
+    #[error("такой мастер-пароль легко подобрать: возьмите четыре несвязанных слова или добавьте длины")]
+    GuessablePassword,
+    #[error("неверный код восстановления")]
+    WrongRecoveryCode,
+    #[error("для этого хранилища код восстановления не создавали")]
+    NoRecovery,
     #[error("хранилище уже существует")]
     AlreadyExists,
     #[error("запись не найдена")]
@@ -20,6 +26,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("системный генератор случайных чисел недоступен")]
     Random,
+    #[error("не хватает памяти")]
+    Memory,
     #[error("ошибка шифрования")]
     Crypto,
 }
