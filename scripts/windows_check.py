@@ -283,7 +283,12 @@ check("старая копия удалена", not old_exe.exists() and not ins
 links = [link for folder in SHORTCUTS for link in folder.rglob("Snippet Vault.lnk")]
 check("в меню «Пуск» один ярлык", len(links) == 1, links)
 check("режим отладки окна не включается", not debug_port_open())
+locked_window = u32.FindWindowW(None, "Snippet Vault")
 text(MASTER), key(ENTER)
+entered = time.time()
+while u32.FindWindowW(None, "Snippet Vault") in (None, locked_window) and time.time() - entered < 15:
+    time.sleep(0.05)
+print(f"    новое окно через {time.time() - entered:.1f} с после ввода пароля")
 time.sleep(8)
 shot("new-unlocked")
 debug_privilege(False)

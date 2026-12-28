@@ -165,6 +165,8 @@ fn rebuild_windows(app: AppHandle) -> JoinHandle<()> {
         let old = app.get_webview_window(MAIN).map(|w| Placement::of(&w));
         // В мини-окне ввели пароль и ждут список, поэтому оно вернётся на экран.
         let launcher_open = app.state::<AppState>().vault().is_some() && launcher::is_open(&app);
+        #[cfg(windows)]
+        let browser = app.get_webview_window(MAIN).and_then(|w| system::BrowserProcess::of(&w));
         for window in app.webview_windows().values() {
             let _ = window.destroy();
         }
@@ -173,6 +175,12 @@ fn rebuild_windows(app: AppHandle) -> JoinHandle<()> {
                 break;
             }
             thread::sleep(Duration::from_millis(20));
+        }
+        // Через общий процесс WebView2 проходит всё, что ввели в окна. Новые окна, созданные
+        // раньше его конца, продлили бы ему жизнь.
+        #[cfg(windows)]
+        if let Some(browser) = browser {
+            browser.wait_for_exit(Duration::from_secs(5));
         }
         // Без окон приложение осталось бы в трее без возможности его открыть.
         if create_main_window(&app, old.unwrap_or_default()).and_then(|()| launcher::create(&app)).is_err() {

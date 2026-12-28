@@ -18,7 +18,7 @@ pub fn harden() -> bool {
 }
 
 #[cfg(windows)]
-pub use windows::{remove_old_copy, watch_session};
+pub use windows::{remove_old_copy, watch_session, BrowserProcess};
 
 /// В Linux и macOS хранилище блокирует только таймер бездействия.
 #[cfg(not(windows))]
@@ -30,7 +30,12 @@ mod windows {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use std::ptr::{null, null_mut};
+    use std::sync::mpsc;
+    use std::time::Duration;
     use std::{env, fs, thread};
+
+    use tauri::webview::PlatformWebview;
+    use tauri::WebviewWindow;
 
     use windows_sys::core::{w, PCWSTR};
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
@@ -45,7 +50,8 @@ mod windows {
     use windows_sys::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
     use windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcessToken, ProcessExtensionPointDisablePolicy, SetProcessMitigationPolicy,
+        GetCurrentProcess, OpenProcess, OpenProcessToken, ProcessExtensionPointDisablePolicy, SetProcessMitigationPolicy,
+        WaitForSingleObject, PROCESS_SYNCHRONIZE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, MSG, PBT_APMSUSPEND,
@@ -112,6 +118,37 @@ mod windows {
             let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, chars));
             LocalFree(text.cast());
             Some(sid)
+        }
+    }
+
+    /// Процесс WebView2, общий для всех окон приложения.
+    pub struct BrowserProcess(HANDLE);
+
+    // Дескриптор процесса не привязан к потоку.
+    unsafe impl Send for BrowserProcess {}
+
+    impl BrowserProcess {
+        pub fn of(window: &WebviewWindow) -> Option<Self> {
+            let (send, receive) = mpsc::channel();
+            let ask = move |webview: PlatformWebview| {
+                let mut id = 0;
+                let known = unsafe { webview.controller().CoreWebView2().and_then(|w| w.BrowserProcessId(&mut id)) };
+                let _ = send.send(known.ok().map(|()| id));
+            };
+            window.with_webview(ask).ok()?;
+            let id = receive.recv_timeout(Duration::from_secs(1)).ok()??;
+            let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, id) };
+            (!handle.is_null()).then_some(Self(handle))
+        }
+
+        pub fn wait_for_exit(&self, limit: Duration) {
+            unsafe { WaitForSingleObject(self.0, limit.as_millis() as u32) };
+        }
+    }
+
+    impl Drop for BrowserProcess {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.0) };
         }
     }
 
