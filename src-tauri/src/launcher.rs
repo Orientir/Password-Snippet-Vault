@@ -1,18 +1,18 @@
 //! Мини-окно быстрого доступа. Создаётся скрытым при запуске, поэтому по хоткею
-//! его остаётся только показать.
+//! его остаётся только показать. После блокировки создаётся заново, см. `rebuild_windows`.
 
 use std::sync::atomic::Ordering;
 
-use tauri::{App, AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::AppState;
 
-const LABEL: &str = "launcher";
+pub const LABEL: &str = "launcher";
 const WIDTH: f64 = 320.0;
 const HEIGHT: f64 = 430.0;
 
-pub fn create(app: &App) -> tauri::Result<()> {
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::default())
         .title("Snippet Vault: быстрый доступ")
         .inner_size(WIDTH, HEIGHT)
@@ -23,7 +23,7 @@ pub fn create(app: &App) -> tauri::Result<()> {
         .visible(false)
         .general_autofill_enabled(false)
         .build()?;
-    let handle = app.handle().clone();
+    let handle = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) => {
             // WebView2 забирает фокус себе внутри того же окна, это не уход из него.

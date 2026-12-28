@@ -1,0 +1,47 @@
+# Тесты и проверка защиты в настоящей Windows: установка поверх 0.4.0, память, отладка, блокировка.
+name: Проверить
+
+on:
+  pull_request:
+  push:
+    branches: [main, "claude/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: cargo test --workspace --locked
+      - run: npx tauri build --bundles nsis
+      - run: pip install psutil==7.* pillow==12.*
+      - name: Проверить защиту установленного приложения
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir shots
+          gh release download v0.4.0 --pattern '*-setup.exe' --output old-setup.exe
+          PYTHONUTF8=1 python scripts/windows_check.py old-setup.exe target/release/bundle/nsis/*-setup.exe shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots
+          path: shots

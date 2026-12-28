@@ -53,6 +53,8 @@ export interface Config {
   hotkey_error: string | null;
   idle_lock_secs: number;
   check_updates: boolean;
+  backup_dir: string | null;
+  backup_error: string | null;
   version: string;
 }
 
@@ -63,12 +65,16 @@ export interface Update {
 export interface Status {
   exists: boolean;
   unlocked: boolean;
+  has_recovery: boolean;
+  weak_password: boolean;
   path: string;
 }
 
 export const api = {
   status: () => invoke<Status>("status"),
-  createVault: (password: string) => invoke<void>("create_vault", { password }),
+  /** Возвращает код восстановления, как и recover, changePassword и newRecoveryCode. */
+  createVault: (password: string) => invoke<string>("create_vault", { password }),
+  recover: (code: string, password: string) => invoke<string>("recover", { code, password }),
   unlock: (password: string) => invoke<void>("unlock", { password }),
   lock: () => invoke<void>("lock"),
   list: () => invoke<EntryView[]>("list_entries"),
@@ -82,7 +88,14 @@ export const api = {
   openUrl: (id: string) => invoke<void>("open_url", { id }),
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
-  changePassword: (current: string, next: string) => invoke<void>("change_password", { current, new: next }),
+  changePassword: (current: string, next: string) => invoke<string>("change_password", { current, new: next }),
+  newRecoveryCode: (current: string) => invoke<string>("new_recovery_code", { current }),
+  copyRecoveryCode: (code: string) => invoke<void>("copy_recovery_code", { code }),
+  /** Здесь и ниже false: окно выбора файла закрыли. */
+  chooseBackupDir: () => invoke<boolean>("choose_backup_dir"),
+  stopBackups: () => invoke<void>("stop_backups"),
+  exportBackup: () => invoke<boolean>("export_backup"),
+  restoreBackup: () => invoke<boolean>("restore_backup"),
   getConfig: () => invoke<Config>("get_config"),
   setHotkey: (hotkey: string) => invoke<void>("set_hotkey", { hotkey }),
   setIdleLock: (secs: number) => invoke<void>("set_idle_lock", { secs }),

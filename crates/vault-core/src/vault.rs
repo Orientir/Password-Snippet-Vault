@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::crypto::{KdfParams, Keyring};
-use crate::{Entry, EntryDraft, EntryView, Error, Result, Settings};
+use crate::crypto::{parse_header, KdfParams, Keyring, Unlock};
+use crate::{is_guessable, Entry, EntryDraft, EntryView, Error, Result, Settings};
 
 pub const MIN_MASTER_PASSWORD_CHARS: usize = 10;
 
@@ -28,31 +28,59 @@ pub struct Vault {
 }
 
 impl Vault {
-    pub fn create(path: &Path, password: &str, params: KdfParams) -> Result<Self> {
+    /// Вместе с хранилищем возвращает код восстановления. Больше его нигде нет.
+    pub fn create(path: &Path, password: &str, params: KdfParams) -> Result<(Self, Zeroizing<String>)> {
         check_password(password)?;
         if path.exists() {
             return Err(Error::AlreadyExists);
         }
-        let vault = Self {
-            path: path.to_owned(),
-            keyring: Keyring::create(password, params)?,
-            payload: Payload::default(),
-        };
+        let (keyring, code) = Keyring::create(password, params)?;
+        let vault = Self { path: path.to_owned(), keyring, payload: Payload::default() };
         write_atomic(&vault.path, &vault.keyring.seal(&to_json(&vault.payload)?)?)?;
-        Ok(vault)
+        Ok((vault, code))
     }
 
     pub fn open(path: &Path, password: &str) -> Result<Self> {
-        let (keyring, plain) = Keyring::open(password, &fs::read(path)?)?;
+        Self::unlock(path, Unlock::Password(password))
+    }
+
+    /// Открывает файл кодом и сразу задаёт новый пароль. Прежние пароль и код перестают действовать.
+    pub fn recover(path: &Path, code: &str, new: &str, params: KdfParams) -> Result<(Self, Zeroizing<String>)> {
+        check_password(new)?;
+        let mut vault = Self::unlock(path, Unlock::RecoveryCode(code))?;
+        let code = vault.rekey(new, params)?;
+        Ok((vault, code))
+    }
+
+    fn unlock(path: &Path, unlock: Unlock) -> Result<Self> {
+        let (keyring, plain) = Keyring::open(unlock, &fs::read(path)?)?;
         let payload = serde_json::from_slice(&plain).map_err(|_| Error::Corrupted)?;
         Ok(Self { path: path.to_owned(), keyring, payload })
     }
 
-    /// Проверяет текущий пароль и перешифровывает всё новым ключом.
-    pub fn change_password(&mut self, current: &str, new: &str, params: KdfParams) -> Result<()> {
+    /// Проверяет текущий пароль и перешифровывает всё новым ключом. Возвращает новый код восстановления.
+    pub fn change_password(&mut self, current: &str, new: &str, params: KdfParams) -> Result<Zeroizing<String>> {
         check_password(new)?;
-        Keyring::open(current, &fs::read(&self.path)?)?;
-        let keyring = Keyring::create(new, params)?;
+        self.verify(current)?;
+        self.rekey(new, params)
+    }
+
+    /// Новый код вместо прежнего. Пароль остаётся тем же, даже если он слабее нынешних требований.
+    pub fn new_recovery_code(&mut self, current: &str, params: KdfParams) -> Result<Zeroizing<String>> {
+        self.verify(current)?;
+        self.rekey(current, params)
+    }
+
+    pub fn has_recovery(&self) -> bool {
+        self.keyring.has_recovery()
+    }
+
+    fn verify(&self, password: &str) -> Result<()> {
+        Keyring::open(Unlock::Password(password), &fs::read(&self.path)?).map(drop)
+    }
+
+    fn rekey(&mut self, password: &str, params: KdfParams) -> Result<Zeroizing<String>> {
+        let (keyring, code) = Keyring::create(password, params)?;
         let sealed = keyring.seal(&to_json(&self.payload)?)?;
         // Предыдущая копия открывается старым паролем, оставлять её нельзя.
         match fs::remove_file(sibling(&self.path, ".bak")) {
@@ -61,7 +89,7 @@ impl Vault {
         }
         write_atomic(&self.path, &sealed)?;
         self.keyring = keyring;
-        Ok(())
+        Ok(code)
     }
 
     pub fn views(&self) -> Vec<EntryView> {
@@ -103,7 +131,10 @@ impl Vault {
             let i = p.entries.iter().position(|e| e.id == id).ok_or(Error::NotFound)?;
             p.entries.remove(i);
             Ok(())
-        })
+        })?;
+        // Иначе удалённая запись осталась бы в предыдущей копии.
+        fs::copy(&self.path, sibling(&self.path, ".bak"))?;
+        Ok(())
     }
 
     pub fn settings(&self) -> Settings {
@@ -141,6 +172,9 @@ fn check_password(password: &str) -> Result<()> {
     if password.chars().count() < MIN_MASTER_PASSWORD_CHARS {
         return Err(Error::WeakPassword(MIN_MASTER_PASSWORD_CHARS));
     }
+    if is_guessable(password) {
+        return Err(Error::GuessablePassword);
+    }
     Ok(())
 }
 
@@ -154,8 +188,13 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
+/// Похож ли файл на хранилище, которое умеет открыть эта версия. Пароль для этого не нужен.
+pub fn check_file(bytes: &[u8]) -> Result<()> {
+    parse_header(bytes).map(drop)
+}
+
 /// Пишет во временный файл рядом и переименовывает: при сбое остаётся прежняя версия.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }

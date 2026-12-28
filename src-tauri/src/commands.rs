@@ -4,19 +4,21 @@
 //! `(async)` уводит команду из главного потока: Argon2 и запись на диск иначе
 //! подвешивали бы окно.
 
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, State, Url, WebviewWindow};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
-use vault_core::{Entry, EntryDraft, EntryView, FieldRef, KdfParams, Settings, Vault};
+use vault_core::{is_guessable, Entry, EntryDraft, EntryView, FieldRef, KdfParams, Settings, Vault};
 use zeroize::Zeroizing;
 
-use crate::config::Config;
+use crate::config::{Config, IDLE_LOCK_SECS};
 use crate::updates::{self, Available};
-use crate::{launcher, notify_others, show_main, AppState};
+use crate::{backup, launcher, lock_everywhere, notify_others, show_main, AppState};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -28,6 +30,19 @@ impl AppState {
     fn with<T>(&self, f: impl FnOnce(&mut Vault) -> vault_core::Result<T>) -> CmdResult<T> {
         self.touch();
         f(self.vault().as_mut().ok_or("хранилище заблокировано")?).map_err(text)
+    }
+
+    /// То же для команд, которые меняют файл.
+    fn change<T>(&self, f: impl FnOnce(&mut Vault) -> vault_core::Result<T>) -> CmdResult<T> {
+        let out = self.with(f)?;
+        self.back_up();
+        Ok(out)
+    }
+
+    fn unlocked(&self, vault: Vault, weak_password: bool) {
+        self.touch();
+        self.weak_password.store(weak_password, Ordering::Relaxed);
+        *self.vault() = Some(vault);
     }
 
     fn field(&self, id: Uuid, field: FieldRef) -> CmdResult<(Zeroizing<String>, bool)> {
@@ -42,42 +57,58 @@ impl AppState {
 pub struct Status {
     exists: bool,
     unlocked: bool,
+    /// Есть ли код восстановления. У хранилищ до версии 0.5 его нет.
+    has_recovery: bool,
+    weak_password: bool,
     path: String,
 }
 
 #[tauri::command(async)]
 pub fn status(state: State<AppState>) -> Status {
+    let has_recovery = state.vault().as_ref().map(Vault::has_recovery);
     Status {
         exists: state.vault_path.exists(),
-        unlocked: state.vault().is_some(),
+        unlocked: has_recovery.is_some(),
+        has_recovery: has_recovery.unwrap_or(false),
+        weak_password: state.weak_password.load(Ordering::Relaxed),
         path: state.vault_path.display().to_string(),
     }
 }
 
+/// Возвращает код восстановления, показать его можно только сейчас.
 #[tauri::command(async)]
-pub fn create_vault(window: WebviewWindow, state: State<AppState>, password: String) -> CmdResult<()> {
+pub fn create_vault(window: WebviewWindow, state: State<AppState>, password: String) -> CmdResult<String> {
     let password = Zeroizing::new(password);
-    let vault = Vault::create(&state.vault_path, &password, KdfParams::default()).map_err(text)?;
-    state.touch();
-    *state.vault() = Some(vault);
+    let (vault, code) = Vault::create(&state.vault_path, &password, KdfParams::default()).map_err(text)?;
+    state.unlocked(vault, false);
+    state.back_up();
     notify_others(&window);
-    Ok(())
+    Ok(code.to_string())
 }
 
 #[tauri::command(async)]
 pub fn unlock(window: WebviewWindow, state: State<AppState>, password: String) -> CmdResult<()> {
     let password = Zeroizing::new(password);
     let vault = Vault::open(&state.vault_path, &password).map_err(text)?;
-    state.touch();
-    *state.vault() = Some(vault);
+    state.unlocked(vault, is_guessable(&password));
     notify_others(&window);
     Ok(())
 }
 
+/// Открывает хранилище кодом восстановления, задаёт новый пароль и возвращает новый код.
 #[tauri::command(async)]
-pub fn lock(window: WebviewWindow, state: State<AppState>) {
-    state.vault().take();
+pub fn recover(window: WebviewWindow, state: State<AppState>, code: String, password: String) -> CmdResult<String> {
+    let (code, password) = (Zeroizing::new(code), Zeroizing::new(password));
+    let (vault, code) = Vault::recover(&state.vault_path, &code, &password, KdfParams::default()).map_err(text)?;
+    state.unlocked(vault, false);
+    state.back_up();
     notify_others(&window);
+    Ok(code.to_string())
+}
+
+#[tauri::command(async)]
+pub fn lock(app: AppHandle) {
+    lock_everywhere(&app);
 }
 
 #[tauri::command(async)]
@@ -98,7 +129,7 @@ pub fn save_entry(
     id: Option<Uuid>,
     draft: EntryDraft,
 ) -> CmdResult<Uuid> {
-    let id = state.with(|v| match id {
+    let id = state.change(|v| match id {
         Some(id) => v.update(id, draft).map(|_| id),
         None => v.add(draft),
     })?;
@@ -108,14 +139,14 @@ pub fn save_entry(
 
 #[tauri::command(async)]
 pub fn delete_entry(window: WebviewWindow, state: State<AppState>, id: Uuid) -> CmdResult<()> {
-    state.with(|v| v.delete(id))?;
+    state.change(|v| v.delete(id))?;
     notify_others(&window);
     Ok(())
 }
 
 #[tauri::command(async)]
 pub fn set_favorite(window: WebviewWindow, state: State<AppState>, id: Uuid, favorite: bool) -> CmdResult<()> {
-    state.with(|v| v.set_favorite(id, favorite))?;
+    state.change(|v| v.set_favorite(id, favorite))?;
     notify_others(&window);
     Ok(())
 }
@@ -152,13 +183,76 @@ pub fn get_settings(state: State<AppState>) -> CmdResult<Settings> {
 
 #[tauri::command(async)]
 pub fn set_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
-    state.with(|v| v.set_settings(settings))
+    state.change(|v| v.set_settings(settings))
+}
+
+/// Возвращает новый код восстановления: прежний открывал файл со старым ключом.
+#[tauri::command(async)]
+pub fn change_password(state: State<AppState>, current: String, new: String) -> CmdResult<String> {
+    let (current, new) = (Zeroizing::new(current), Zeroizing::new(new));
+    let code = state.change(|v| v.change_password(&current, &new, KdfParams::default()))?;
+    state.weak_password.store(false, Ordering::Relaxed);
+    Ok(code.to_string())
 }
 
 #[tauri::command(async)]
-pub fn change_password(state: State<AppState>, current: String, new: String) -> CmdResult<()> {
-    let (current, new) = (Zeroizing::new(current), Zeroizing::new(new));
-    state.with(|v| v.change_password(&current, &new, KdfParams::default()))
+pub fn new_recovery_code(state: State<AppState>, current: String) -> CmdResult<String> {
+    let current = Zeroizing::new(current);
+    state.change(|v| v.new_recovery_code(&current, KdfParams::default())).map(|code| code.to_string())
+}
+
+/// Код вставляют в документ или на печать, поэтому времени больше, чем для пароля.
+#[tauri::command(async)]
+pub fn copy_recovery_code(state: State<AppState>, code: String) -> CmdResult<()> {
+    let code = Zeroizing::new(code);
+    state.clipboard.copy_secret(&code, Duration::from_secs(120)).map_err(|e| format!("не удалось скопировать: {e}"))
+}
+
+fn local_path(path: FilePath) -> CmdResult<PathBuf> {
+    path.into_path().map_err(text)
+}
+
+/// Возвращает `false`, если окно выбора закрыли.
+#[tauri::command(async)]
+pub fn choose_backup_dir(window: WebviewWindow, state: State<AppState>) -> CmdResult<bool> {
+    let picked = window.dialog().file().set_parent(&window).set_title("Папка для резервных копий").blocking_pick_folder();
+    let Some(dir) = picked else { return Ok(false) };
+    let dir = local_path(dir)?;
+    // Сначала пробная копия: в настройках не должно остаться папки, куда нельзя писать.
+    backup::save(&state.vault_path, &dir)?;
+    *state.backup_error() = None;
+    state.update_config(|c| c.backup_dir = Some(dir))?;
+    Ok(true)
+}
+
+#[tauri::command(async)]
+pub fn stop_backups(state: State<AppState>) -> CmdResult<()> {
+    *state.backup_error() = None;
+    state.update_config(|c| c.backup_dir = None)
+}
+
+#[tauri::command(async)]
+pub fn export_backup(window: WebviewWindow, state: State<AppState>) -> CmdResult<bool> {
+    let dialog = window.dialog().file().set_parent(&window).set_file_name("snippet-vault.vault");
+    let Some(path) = dialog.add_filter("Snippet Vault", &["vault"]).blocking_save_file() else { return Ok(false) };
+    let bytes = std::fs::read(&state.vault_path).map_err(text)?;
+    vault_core::write_atomic(&local_path(path)?, &bytes).map_err(text)?;
+    Ok(true)
+}
+
+/// Только при закрытом хранилище: открытое при следующем сохранении затёрло бы копию.
+#[tauri::command(async)]
+pub fn restore_backup(window: WebviewWindow, state: State<AppState>) -> CmdResult<bool> {
+    let dialog = window.dialog().file().set_parent(&window).set_title("Резервная копия");
+    let Some(path) = dialog.add_filter("Snippet Vault", &["vault", "dat", "bak"]).blocking_pick_file() else { return Ok(false) };
+    let vault = state.vault();
+    if vault.is_some() {
+        return Err("сначала заблокируйте хранилище".into());
+    }
+    backup::restore(&local_path(path)?, &state.vault_path)?;
+    drop(vault);
+    notify_others(&window);
+    Ok(true)
 }
 
 #[derive(Serialize)]
@@ -167,6 +261,7 @@ pub struct AppConfig {
     config: Config,
     /// Почему сочетание сейчас не работает, например его заняла другая программа.
     hotkey_error: Option<String>,
+    backup_error: Option<String>,
     version: &'static str,
 }
 
@@ -175,6 +270,7 @@ pub fn get_config(state: State<AppState>) -> AppConfig {
     AppConfig {
         config: state.config().clone(),
         hotkey_error: state.hotkey_error().clone(),
+        backup_error: state.backup_error().clone(),
         version: env!("CARGO_PKG_VERSION"),
     }
 }
@@ -187,7 +283,7 @@ pub fn set_hotkey(app: AppHandle, state: State<AppState>, hotkey: String) -> Cmd
 
 #[tauri::command(async)]
 pub fn set_idle_lock(state: State<AppState>, secs: u64) -> CmdResult<()> {
-    if !(60..=24 * 3600).contains(&secs) {
+    if !IDLE_LOCK_SECS.contains(&secs) {
         return Err("время до блокировки должно быть от 1 минуты до суток".into());
     }
     state.update_config(|c| c.idle_lock_secs = secs)

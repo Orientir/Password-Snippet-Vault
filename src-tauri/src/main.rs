@@ -1,27 +1,34 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod backup;
 mod clipboard;
 mod commands;
 mod config;
 mod launcher;
+mod memory;
+mod system;
 mod tray;
 mod updates;
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{App, AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_updater::Update;
 use vault_core::Vault;
 
 use clipboard::SecretClipboard;
 use config::Config;
 
+#[global_allocator]
+static ALLOCATOR: memory::WipingAllocator = memory::WipingAllocator;
+
 /// Хранилище открыли, закрыли или изменили в другом окне.
 const VAULT_CHANGED: &str = "vault-changed";
+const MAIN: &str = "main";
 
 pub struct AppState {
     vault_path: PathBuf,
@@ -32,6 +39,10 @@ pub struct AppState {
     hotkey_error: Mutex<Option<String>>,
     update: Mutex<Option<Update>>,
     launcher_pinned: AtomicBool,
+    /// Пароль, которым открыли хранилище, легко подобрать.
+    weak_password: AtomicBool,
+    /// Почему последняя резервная копия не сохранилась.
+    backup_error: Mutex<Option<String>>,
     /// Системное время, а не `Instant`: часы сна тоже должны считаться бездействием.
     last_used: Mutex<SystemTime>,
     #[cfg(windows)]
@@ -54,6 +65,8 @@ impl AppState {
             hotkey_error: Mutex::default(),
             update: Mutex::default(),
             launcher_pinned: AtomicBool::new(false),
+            weak_password: AtomicBool::new(false),
+            backup_error: Mutex::default(),
             last_used: Mutex::new(SystemTime::now()),
             #[cfg(windows)]
             previous_window: Default::default(),
@@ -74,6 +87,16 @@ impl AppState {
 
     fn update(&self) -> MutexGuard<'_, Option<Update>> {
         guard(&self.update)
+    }
+
+    fn backup_error(&self) -> MutexGuard<'_, Option<String>> {
+        guard(&self.backup_error)
+    }
+
+    /// Копия после каждого изменения. Сбой не мешает работе, но виден в окне.
+    fn back_up(&self) {
+        let dir = self.config().backup_dir.clone();
+        *self.backup_error() = dir.and_then(|dir| backup::save(&self.vault_path, &dir).err());
     }
 
     /// Перед выходом: забыть ключ и убрать свой секрет из буфера.
@@ -100,7 +123,7 @@ impl AppState {
 }
 
 fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -108,8 +131,60 @@ fn show_main(app: &AppHandle) {
 }
 
 fn lock_everywhere(app: &AppHandle) {
-    if app.state::<AppState>().vault().take().is_some() {
+    let state = app.state::<AppState>();
+    if state.vault().take().is_some() {
+        state.weak_password.store(false, Ordering::Relaxed);
+        state.launcher_pinned.store(false, Ordering::Relaxed);
         let _ = app.emit(VAULT_CHANGED, ());
+        rebuild_windows(app.clone());
+    }
+}
+
+/// Введённый мастер-пароль и показанные секреты остаются в памяти страницы, и стереть их
+/// оттуда нельзя. Поэтому окна закрываются вместе со своими процессами и создаются заново.
+fn rebuild_windows(app: AppHandle) {
+    // Не в обработчике события: в Windows создание окна оттуда зависает.
+    thread::spawn(move || {
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _guard = guard(&ONE_AT_A_TIME);
+        let old = app.get_webview_window(MAIN).map(|w| Placement::of(&w));
+        for window in app.webview_windows().values() {
+            let _ = window.destroy();
+        }
+        for _ in 0..100 {
+            if app.webview_windows().is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        // Без окон приложение осталось бы в трее без возможности его открыть.
+        if create_main_window(&app, old.unwrap_or_default()).and_then(|()| launcher::create(&app)).is_err() {
+            app.restart();
+        }
+    });
+}
+
+/// Где и как стояло главное окно.
+#[derive(Default)]
+struct Placement {
+    hidden: bool,
+    minimized: bool,
+    maximized: bool,
+    bounds: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>,
+}
+
+impl Placement {
+    fn of(window: &WebviewWindow) -> Self {
+        let (minimized, maximized) = (window.is_minimized().unwrap_or(false), window.is_maximized().unwrap_or(false));
+        Self {
+            hidden: !window.is_visible().unwrap_or(true),
+            minimized,
+            maximized,
+            // У свёрнутого и развёрнутого окна это не его обычные размеры.
+            bounds: (!minimized && !maximized)
+                .then(|| Some((window.outer_position().ok()?, window.inner_size().ok()?)))
+                .flatten(),
+        }
     }
 }
 
@@ -120,14 +195,27 @@ fn notify_others(window: &WebviewWindow) {
     }
 }
 
-fn create_main_window(app: &App) -> tauri::Result<()> {
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+fn create_main_window(app: &AppHandle, at: Placement) -> tauri::Result<()> {
+    let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::default())
         .title("Snippet Vault")
         .inner_size(1040.0, 680.0)
         .min_inner_size(760.0, 480.0)
         // Иначе WebView2 запоминает введённое в формы в своём профиле на диске.
         .general_autofill_enabled(false)
+        .visible(false)
         .build()?;
+    if let Some((position, size)) = at.bounds {
+        window.set_size(size)?;
+        window.set_position(position)?;
+    }
+    if at.maximized {
+        window.maximize()?;
+    }
+    if at.minimized {
+        window.minimize()?;
+    } else if !at.hidden {
+        window.show()?;
+    }
     let handle = window.clone();
     window.on_window_event(move |event| {
         // Крестик прячет окно в трей, выйти можно из меню трея.
@@ -149,19 +237,26 @@ fn watch_idle(app: AppHandle) {
 }
 
 fn main() {
+    system::harden();
     tauri::Builder::default()
         // Две копии приложения перезаписывали бы файл друг друга.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             app.manage(AppState::new(app)?);
-            create_main_window(app)?;
-            launcher::create(app)?;
+            create_main_window(app.handle(), Placement::default())?;
+            launcher::create(app.handle())?;
             tray::create(app)?;
             launcher::init_hotkey(app.handle());
             watch_idle(app.handle().clone());
+            let handle = app.handle().clone();
+            system::watch_session(move || {
+                handle.state::<AppState>().clipboard.clear_now();
+                lock_everywhere(&handle);
+            });
             updates::watch(app.handle().clone());
             Ok(())
         })
@@ -181,6 +276,13 @@ fn main() {
             commands::get_settings,
             commands::set_settings,
             commands::change_password,
+            commands::new_recovery_code,
+            commands::recover,
+            commands::copy_recovery_code,
+            commands::choose_backup_dir,
+            commands::stop_backups,
+            commands::export_backup,
+            commands::restore_backup,
             commands::get_config,
             commands::set_hotkey,
             commands::set_idle_lock,
@@ -195,9 +297,10 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("не удалось запустить приложение")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                app.state::<AppState>().wipe();
-            }
+        .run(|app, event| match event {
+            // Окна на миг исчезают при блокировке, а выйти можно только из меню трея.
+            RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
+            RunEvent::Exit => app.state::<AppState>().wipe(),
+            _ => {}
         });
 }

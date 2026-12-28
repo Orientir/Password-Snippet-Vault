@@ -62,10 +62,17 @@ textarea { resize: vertical; }
 .update button { padding: 4px 12px; }
 
 .gate { flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px; overflow: auto; }
-.gate form { width: min(340px, 100%); display: grid; gap: 14px; }
+.gate-box { width: min(340px, 100%); display: grid; gap: 14px; }
 .gate h1 { font-size: 22px; font-weight: 600; line-height: 1.2; }
 .gate-icon { width: 32px; height: 32px; color: var(--accent); }
-.gate .error { min-height: 1.45em; }
+.gate .error, .gate .ok { min-height: 1.45em; }
+.gate-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px; }
+button.link { border: 0; padding: 4px 0; color: var(--accent); }
+button.link:hover { background: none; text-decoration: underline; }
+.recovery { display: grid; gap: 14px; }
+.code { padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); font-size: 16px; line-height: 1.6; text-align: center; user-select: text; }
+.setting h3 { font-size: 14px; font-weight: 600; margin-top: 14px; }
+.buttons.start { justify-content: flex-start; flex-wrap: wrap; }
 
 .shell {
   flex: 1; min-height: 0; display: grid;
